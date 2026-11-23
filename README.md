@@ -164,7 +164,8 @@ each version; the app shows the same in its own language under the gear menu →
 What's new. Every user-facing change brings one small JSON file in
 `changelog/unreleased/`, and `npm run changelog -- release` turns them into a
 release named after its date and time (`2026.11.21+1430`). How to write an
-entry and how a release reaches GitHub: [changelog/README.md](changelog/README.md).
+entry: [changelog/README.md](changelog/README.md); the whole procedure from the
+entry to the published release, step by step: [docs/RELEASE-PROCESS.md](docs/RELEASE-PROCESS.md).
 
 ## License
 

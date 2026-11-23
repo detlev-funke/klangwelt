@@ -8,6 +8,9 @@ committed together with the change itself. From these files come
 One file per change means that sessions working in parallel never edit the same
 file: nobody has to merge or split hunks in a shared list.
 
+The whole procedure – entry, release, desktop tag, checks, push and what GitHub does
+then – step by step: [docs/RELEASE-PROCESS.md](../docs/RELEASE-PROCESS.md).
+
 ## Adding an entry
 
 The file name is the entry's id – lowercase letters, digits and hyphens, named after

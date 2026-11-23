@@ -3080,6 +3080,16 @@ const dict: Dict = {
 
   // picked tracks follow changes in the sound window (ui/src/components/sound.ts)
   "Changes apply to {n} tracks: {names}": { one: "Zmiany dotyczą {n} ścieżki: {names}", few: "Zmiany dotyczą {n} ścieżek: {names}", many: "Zmiany dotyczą {n} ścieżek: {names}", other: "Zmiany dotyczą {n} ścieżki: {names}" },
+
+  // ui/src/components/whatsnew.ts: looking for a newer version
+  "Looking for a newer version…": "Szukanie nowszej wersji …",
+  "This is the newest version.": "To jest najnowsza wersja.",
+  "A newer version is available.": "Dostępna jest nowsza wersja.",
+  "A newer version is ready.": "Nowsza wersja jest gotowa.",
+  "Loading the new version…": "Wczytywanie nowej wersji …",
+  "Couldn't look for a newer version – no connection?": "Nie udało się sprawdzić, czy jest nowsza wersja – brak połączenia?",
+  "The new version couldn't be loaded – no connection?": "Nie udało się wczytać nowej wersji – brak połączenia?",
+  "Update now": "Zaktualizuj teraz",
 };
 
 export default dict;

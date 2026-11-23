@@ -3,8 +3,10 @@
 // still the old version – that page had no manifest link once, and installing it as an
 // app failed. When the new worker takes over, the page reloads into the new version
 // right away if nothing was touched, keeping the open project; otherwise a note with
-// "Neu laden" offers it. The test serves a copy of ui/dist-web and publishes "new
-// versions" into it: a new worker version and a marker in index.html.
+// "Neu laden" offers it. The browser looks for a new worker only when a page loads, so
+// What's new looks on the server as it opens and offers "Jetzt aktualisieren". The test
+// serves a copy of ui/dist-web and publishes "new versions" into it: a new worker
+// version and a marker in index.html.
 import { after } from "node:test";
 import assert from "node:assert/strict";
 import { cpSync, readFileSync, writeFileSync } from "node:fs";
@@ -89,5 +91,51 @@ test("a new version while working: a note with \"Neu laden\" instead – the wor
   assert.equal(await version(), "3");
   await app.waitFor(() => T.st.snapshot.peek().project.tracks.length > 1, { timeout: 10000, what: "project back" });
   assert.deepEqual(await tracks(), ["Before the update", "While working"]);
+  assert.deepEqual(app.errors, []);
+});
+
+/** Gear menu → What's new; resolves with the update line once it has looked on the server. */
+async function openWhatsNew() {
+  await app.clickOn('[data-help="einstellungen"]');
+  await app.waitFor(() => !!document.querySelector(".set-menu.open [data-whatsnew]"), { what: "gear menu" });
+  await app.clickOn(".set-menu.open [data-whatsnew]");
+  await app.waitFor(() => !!document.querySelector(".modal .whatsnew-update") && document.querySelector(".modal .whatsnew-update").dataset.state !== "checking", { timeout: 10000, what: "update line" });
+  return app.eval(() => {
+    const line = document.querySelector(".modal .whatsnew-update");
+    const button = line.querySelector(".whatsnew-update-now");
+    return { state: line.dataset.state, text: line.querySelector(".whatsnew-update-text").textContent, button: button.hidden ? null : button.textContent };
+  });
+}
+/** The worker's caches, and whether a new worker is on its way. */
+const workerState = () =>
+  app.eval(async () => {
+    const reg = await navigator.serviceWorker.getRegistration();
+    return { caches: (await caches.keys()).filter((k) => k.startsWith("klangwelt-")), incoming: !!(reg.installing || reg.waiting) };
+  });
+
+test("What's new looks for a newer version as it opens; only \"Jetzt aktualisieren\" downloads it", async () => {
+  assert.deepEqual(await openWhatsNew(), { state: "current", text: "Das ist die neueste Version.", button: null });
+  await app.clickOn(".modal .modal-actions .btn", { text: "Schließen" });
+  // Chromium looks once after a page load, but only when the worker has had nothing to do
+  // for about a second – let that check (of the last reload) pass before publishing
+  await sleep(3000);
+
+  // a new version on the server: the browser doesn't look by itself while the page stays open
+  publish(4);
+  await sleep(1500);
+  assert.deepEqual(await workerState(), { caches: ["klangwelt-test-3"], incoming: false }, "nothing loaded in the background");
+
+  await mark();
+  assert.deepEqual(await openWhatsNew(), { state: "available", text: "Eine neuere Version ist verfügbar.", button: "Jetzt aktualisieren" });
+  assert.deepEqual(await workerState(), { caches: ["klangwelt-test-3"], incoming: false }, "looking downloads nothing");
+  assert.equal(await samePage(), true);
+
+  await app.clickOn(".modal .whatsnew-update-now");
+  await app.afterReload();
+  assert.equal(await version(), "4", "the new version");
+  await app.waitFor(() => T.st.snapshot.peek().project.tracks.length > 1, { timeout: 10000, what: "project back" });
+  assert.deepEqual(await tracks(), ["Before the update", "While working"], "the open project came along");
+  assert.deepEqual(await workerState(), { caches: ["klangwelt-test-4"], incoming: false });
+  assert.deepEqual(await openWhatsNew(), { state: "current", text: "Das ist die neueste Version.", button: null });
   assert.deepEqual(app.errors, []);
 });

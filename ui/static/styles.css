@@ -815,6 +815,8 @@ body.dk-dragging, body.dk-dragging * { cursor: grabbing !important; user-select:
 .whatsnew-item.unread .whatsnew-dot { background: var(--accent); }
 .modal:has(.whatsnew-list) { width: min(600px, calc(100vw - 32px)); }
 .whatsnew-build { font-size: 11.5px; color: var(--faint); font-family: var(--mono); }
+.whatsnew-update { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; min-height: 26px; font-size: 12.5px; color: var(--muted); }
+.whatsnew-update[data-state="available"], .whatsnew-update[data-state="ready"] { color: var(--accent); font-weight: 600; }
 .whatsnew-list { display: flex; flex-direction: column; gap: 16px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; user-select: text; }
 .whatsnew-release h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin: 0 0 6px; font-size: 13px; font-weight: 650; }
 .whatsnew-ver { font-family: var(--mono); font-size: 11px; font-weight: 400; color: var(--faint); }

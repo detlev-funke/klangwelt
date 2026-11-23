@@ -19,6 +19,7 @@ interface FetchEvent extends ExtendableEvent {
 const sw = self as unknown as {
   addEventListener(type: "install" | "activate", cb: (e: ExtendableEvent) => void): void;
   addEventListener(type: "fetch", cb: (e: FetchEvent) => void): void;
+  addEventListener(type: "message", cb: (e: MessageEvent) => void): void;
   skipWaiting(): Promise<void>;
   clients: { claim(): Promise<void> };
   registration: { scope: string };
@@ -63,6 +64,12 @@ sw.addEventListener("fetch", (e) => {
       return res;
     }),
   );
+});
+
+// The page asks which version this worker holds (What's new compares it with the
+// server's sw.js, see ui/src/update.ts); the answer goes to the port it sent along.
+sw.addEventListener("message", (e) => {
+  if (e.data === "klangwelt:version") e.ports[0]?.postMessage(VERSION);
 });
 
 // Module (own scope), loaded as an ES module.

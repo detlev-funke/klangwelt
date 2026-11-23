@@ -10,6 +10,7 @@ import { h, modal } from "../dom.js";
 import { language, plural, t, tk } from "../i18n.js";
 import { signal } from "../signals.js";
 import { notify } from "../store.js";
+import { canCheckForUpdates, checkForUpdate, installUpdate } from "../update.js";
 
 export type ChangeType = "added" | "changed" | "fixed" | "removed";
 export type ChangePlatform = "all" | "browser" | "desktop";
@@ -152,6 +153,40 @@ function changeList(entries: Change[]): HTMLElement {
   );
 }
 
+type UpdateLineState = "checking" | "current" | "available" | "ready" | "loading" | "offline" | "failed";
+const UPDATE_TEXTS: Record<UpdateLineState, string> = {
+  checking: tk("Looking for a newer version…"),
+  current: tk("This is the newest version."),
+  available: tk("A newer version is available."),
+  ready: tk("A newer version is ready."),
+  loading: tk("Loading the new version…"),
+  offline: tk("Couldn't look for a newer version – no connection?"),
+  failed: tk("The new version couldn't be loaded – no connection?"),
+};
+
+/** Browser app: is there a newer version on the server (looked up as the window opens),
+ *  and "Update now" – only that downloads it (update.ts). */
+function updateLine(): HTMLElement | null {
+  if (!canCheckForUpdates()) return null;
+  const text = h("span", { class: "whatsnew-update-text" });
+  const button = h("button", { class: "btn small primary whatsnew-update-now" }, t("Update now"));
+  const line = h("div", { class: "whatsnew-update", role: "status" }, text, button);
+  const show = (state: UpdateLineState) => {
+    line.dataset.state = state;
+    text.textContent = t(UPDATE_TEXTS[state]);
+    button.hidden = state !== "available" && state !== "ready" && state !== "failed";
+  };
+  button.addEventListener("click", () => {
+    show("loading");
+    void installUpdate().then((r) => {
+      if (r !== "reloading") show(r);
+    });
+  });
+  show("checking");
+  void checkForUpdate().then(show);
+  return line;
+}
+
 function body(log: Changelog): Node[] {
   const fresh = new Set(newSince(log, seenBefore).map((r) => r.version));
   const sections: Node[] = [];
@@ -181,8 +216,9 @@ function body(log: Changelog): Node[] {
     );
   return [
     h("div", { class: "whatsnew-build" }, log.build ? t("Version {version} · build {build}", { version: log.version, build: log.build }) : t("Version {version}", { version: log.version })),
+    updateLine(),
     h("div", { class: "whatsnew-list" }, ...sections),
-  ];
+  ].filter((n): n is HTMLElement => n !== null);
 }
 
 /** The window with every version's changes; counts as seen. */

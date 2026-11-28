@@ -180,6 +180,21 @@ mod tests {
     }
 
     #[test]
+    fn steps_undone_back_to_the_saved_state_leave_nothing_unsaved() {
+        // the intro tour loads its demo into an empty project and takes it back with undo
+        let dir = temp("undone");
+        let st = app(&dir);
+        assert!(!st.is_dirty());
+        add_track(&st, "Demo");
+        assert!(st.is_dirty());
+        st.undo().unwrap();
+        assert!(!st.is_dirty(), "only a redo tail is left");
+        st.redo().unwrap();
+        assert!(st.is_dirty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn checkpoints_and_view_changes_are_saved_and_the_history_comes_back() {
         let dir = temp("history");
         let st = app(&dir);

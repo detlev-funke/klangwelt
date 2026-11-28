@@ -440,19 +440,23 @@ impl Session {
 
     // ------------------------------------------------------------ File
 
-    /// Fingerprint of the history as it is saved: its steps, the current one, checkpoints
-    /// and variants. It changes with every step, undo/redo, checkpoint and variant – also
-    /// when the project itself ends up as it was (then it still needs saving).
+    /// Fingerprint of what of the history is worth saving: the current step, checkpoints
+    /// and variants. It changes with an undo/redo to another step, a checkpoint or a
+    /// variant – also when the project itself ends up as it was (then it still needs
+    /// saving). Steps undone back to where it was saved only leave a redo tail, like in
+    /// any editor: nothing to save (the intro tour takes its demo back this way).
     pub fn history_mark(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let h = &self.history;
         let mut s = std::collections::hash_map::DefaultHasher::new();
-        (h.root, h.current, h.next_node, h.nodes.len(), h.active).hash(&mut s);
+        (h.root, h.current, h.active).hash(&mut s);
         for c in &h.checkpoints {
             (c.id, &c.name, c.node).hash(&mut s);
         }
+        // not a variant's head: it moves only together with the current step – except
+        // when steps are undone, and then it just marks the redo tail
         for v in &h.variants {
-            (v.id, &v.name, v.head).hash(&mut s);
+            (v.id, &v.name).hash(&mut s);
         }
         s.finish()
     }
@@ -1150,10 +1154,15 @@ mod history_tests {
         fresh(&s, "checkpoint");
         s.rename_checkpoint(c, "Thema A").unwrap();
         fresh(&s, "renamed checkpoint");
+        let renamed = s.history_mark();
         s.execute(gain(tid, -3.0), false).unwrap();
         fresh(&s, "step");
         s.undo().unwrap();
-        fresh(&s, "undo – the project is as before, the history isn't");
+        assert_eq!(s.history_mark(), renamed, "a step undone again leaves only a redo tail – nothing to save");
+        s.undo().unwrap();
+        fresh(&s, "undo past it – another step is the current one");
+        s.redo().unwrap();
+        assert_eq!(s.history_mark(), renamed, "redo: back where it was");
         s.create_variant(Some("B".into()), None).unwrap();
         fresh(&s, "variant");
         let before = s.history_mark();

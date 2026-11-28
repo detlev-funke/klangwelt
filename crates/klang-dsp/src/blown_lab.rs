@@ -781,7 +781,8 @@ fn blown_fit() {
     }
     let top = table.iter().fold(f64::MIN, |m, v| m.max(*v));
     eprintln!("{name} TABLE [{}]  (bands {first}…{last} heard)", table.iter().map(|v| format!("{:.1}", v - top)).collect::<Vec<_>>().join(", "));
-    for (i, n) in notes.iter().enumerate().filter(|(_, n)| (n.1 as i32) % 6 == 0) {
+    let every = tried("KLANG_REF_EVERY", &[6.0])[0].max(1.0) as i32;
+    for (i, n) in notes.iter().enumerate().filter(|(_, n)| (n.1 as i32) % every == 0) {
         let shown = n.2.partials.len().min(24);
         let mut model = vec![f32::NAN; shown];
         for s in all.iter().filter(|s| s.note == i && s.partial < shown) {
@@ -845,6 +846,237 @@ fn blown_reference() {
                 y.extend(render(&[NoteSpec::new(0.0, secs, midi, velocities[d])], secs + 0.3, sr, v, &Touch { vibrato: 0.0, ..Touch::default() }));
                 if let Some(m) = measure(&y, sr, lead, lead + (secs * sr) as usize, midi) {
                     print("MOD", dynamic, midi, &m);
+                }
+            }
+        }
+    }
+}
+
+/// What a held note is like beyond its averaged spectrum (see [`blown_texture`]).
+struct Texture {
+    /// peak over RMS of the wave itself, and what it would be with all partials in step
+    crest: f32,
+    aligned: f32,
+    /// the partials above the sixth taken together: how much of a pulse per period they
+    /// make (peak over mean of their power within a period; 1 = even, a pulse = many)
+    buzz: f32,
+    /// how firmly the partials 2…8 keep their place within the period against the first (0…1)
+    locked: f32,
+    /// those places (turns, 0…1), partials 2…10
+    places: Vec<f32>,
+    /// how much the partials move while held (dB): the first, 2…4, 5…10 – quickly (faster
+    /// than a third of a second) and slowly
+    quick: [f32; 3],
+    slow: [f32; 3],
+    /// how much the partials 2…8 move together (their correlation, −1…1)
+    together: f32,
+    /// what does not repeat from one period to the next, above the sixth partial: how
+    /// loud against the tone there (dB), how much it comes in a burst per period (peak
+    /// over mean of its power, folded over the period), and where that burst lies
+    /// after the partials' own pulse (in periods)
+    breath: (f32, f32, f32),
+}
+
+/// Measures the held part of the note between samples `a` and `e` (its pitch `f0`).
+fn texture(x: &[f32], sr: f32, a: usize, e: usize, f0: f32, partials: &[f32]) -> Texture {
+    let len = e - a;
+    let (s0, s1) = (a + (0.35 * len as f32) as usize, (a + (0.8 * len as f32) as usize).min(x.len()));
+    let period = sr / f0;
+    let chunk = (0.05 * sr) as usize;
+    let crests: Vec<f32> = x[s0..s1].chunks(chunk).filter(|c| c.len() == chunk).map(|c| c.iter().fold(0.0f32, |m, v| m.max(v.abs())) / rms(c).max(1e-9)).collect();
+    let amps: Vec<f32> = partials.iter().map(|d| 10f32.powf(d / 20.0)).collect();
+    let aligned = amps.iter().sum::<f32>() / (0.5 * amps.iter().map(|v| v * v).sum::<f32>()).sqrt().max(1e-9);
+
+    // the upper partials as one: two high-passes in a row, their power over a sixth of a period
+    let fc = (5.5 * f0).max(1000.0);
+    let (w0, q) = (2.0 * PI * fc / sr, 0.707f32);
+    let alpha = w0.sin() / (2.0 * q);
+    let (b0, b1, b2, a0, a1, a2) = ((1.0 + w0.cos()) / 2.0, -(1.0 + w0.cos()), (1.0 + w0.cos()) / 2.0, 1.0 + alpha, -2.0 * w0.cos(), 1.0 - alpha);
+    let pass = |v: &[f32]| -> Vec<f32> {
+        let (mut x1, mut x2, mut y1, mut y2) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+        v.iter()
+            .map(|&x0| {
+                let y0 = (b0 * x0 + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2) / a0;
+                (x2, x1, y2, y1) = (x1, x0, y1, y0);
+                y0
+            })
+            .collect()
+    };
+    let lead = s0.saturating_sub((0.05 * sr) as usize);
+    let high = pass(&pass(&x[lead..s1]));
+    let high = &high[s0 - lead..];
+    let span = ((period / 6.0) as usize).max(2);
+    let mut power = vec![0.0f32; high.len().saturating_sub(span)];
+    let mut sum: f32 = high[..span.min(high.len())].iter().map(|v| v * v).sum();
+    for i in 0..power.len() {
+        power[i] = sum / span as f32;
+        sum += high[i + span] * high[i + span] - high[i] * high[i];
+    }
+    let buzzes: Vec<f32> = power.chunks(period as usize).filter(|c| c.len() == period as usize).map(|c| c.iter().fold(0.0f32, |m, v| m.max(*v)) / (c.iter().sum::<f32>() / c.len() as f32).max(1e-12)).collect();
+
+    // the breath: this period less the one before (a windowed sinc between the samples),
+    // through the same high-pass; its power folded over the period, forty periods at a
+    // time, each time set against where the partials' own pulse lies
+    let before = |i: usize| -> f32 {
+        let p = i as f64 - period as f64;
+        let (j, fr) = (p.floor() as isize, (p - p.floor()) as f32);
+        (-15..=16isize)
+            .map(|t| {
+                let d = t as f32 - fr;
+                let sinc = if d.abs() < 1e-6 { 1.0 } else { (PI * d).sin() / (PI * d) };
+                x[(j + t).max(0) as usize] * sinc * (0.5 + 0.5 * (PI * d / 16.5).cos())
+            })
+            .sum()
+    };
+    let from = lead.max(period as usize + 20);
+    let rest: Vec<f32> = (from..s1.min(x.len() - 20)).map(|i| x[i] - before(i)).collect();
+    let rest = pass(&pass(&rest));
+    let skip = s0.max(from) - from;
+    let (rest, tone) = (&rest[skip..], &high[s0.max(from) - s0..]);
+    const BINS: usize = 24;
+    let fold = |v: &[f32], at: usize, n: usize| -> [f32; BINS] {
+        let mut bins = [0.0f32; BINS];
+        for i in at..(at + n).min(v.len()) {
+            bins[(((i as f32 / period).fract() * BINS as f32) as usize).min(BINS - 1)] += v[i] * v[i];
+        }
+        bins
+    };
+    let piece = (40.0 * period) as usize;
+    let mut folded = [0.0f32; BINS];
+    let (mut at, mut rest_power, mut tone_power) = (0usize, 0.0f32, 0.0f32);
+    while at + piece <= rest.len().min(tone.len()) {
+        let (t, r) = (fold(tone, at, piece), fold(rest, at, piece));
+        let pulse = (0..BINS).fold(0, |m, b| if t[b] > t[m] { b } else { m });
+        for b in 0..BINS {
+            folded[b] += r[(b + pulse) % BINS];
+        }
+        rest_power += r.iter().sum::<f32>();
+        tone_power += t.iter().sum::<f32>();
+        at += piece;
+    }
+    let burst = (0..BINS).fold(0, |m, b| if folded[b] > folded[m] { b } else { m });
+    let breath = (10.0 * (0.5 * rest_power / tone_power.max(1e-20)).max(1e-12).log10(), folded[burst] / (folded.iter().sum::<f32>() / BINS as f32).max(1e-20), burst as f32 / BINS as f32);
+
+    // every partial by itself, 10 ms apart
+    let win = ((0.04 * sr) as usize).max((6.0 * period) as usize);
+    let hop = (0.01 * sr) as usize;
+    let count = 10.min((0.45 * sr / f0) as usize);
+    let mut tracks: Vec<Vec<f32>> = vec![Vec::new(); count];
+    let mut turns: Vec<(f32, f32)> = vec![(0.0, 0.0); count];
+    let mut at = s0 + win / 2;
+    while at + win / 2 < s1 {
+        let first = level_at(x, sr, f0, at, win);
+        for k in 0..count {
+            let (amp, ph) = if k == 0 { first } else { level_at(x, sr, (k + 1) as f32 * f0, at, win) };
+            tracks[k].push(db(amp));
+            let place = ph - (k + 1) as f32 * first.1;
+            turns[k] = (turns[k].0 + place.cos(), turns[k].1 + place.sin());
+        }
+        at += hop;
+    }
+    let frames = tracks[0].len().max(1);
+    let spread = |v: &[f32]| {
+        let m = v.iter().sum::<f32>() / v.len().max(1) as f32;
+        (v.iter().map(|x| (x - m) * (x - m)).sum::<f32>() / v.len().max(1) as f32).sqrt()
+    };
+    // slow: the mean over a third of a second around; quick: what is left
+    let around = |v: &[f32], i: usize| -> f32 {
+        let (lo, hi) = (i.saturating_sub(15), (i + 16).min(v.len()));
+        v[lo..hi].iter().sum::<f32>() / (hi - lo) as f32
+    };
+    let slows: Vec<Vec<f32>> = tracks.iter().map(|t| (0..t.len()).map(|i| around(t, i)).collect()).collect();
+    let quicks: Vec<Vec<f32>> = tracks.iter().zip(&slows).map(|(t, s)| t.iter().zip(s).map(|(a, b)| a - b).collect()).collect();
+    let groups = [0..1usize, 1..4.min(count), 4.min(count)..count];
+    let mean_of = |of: &Vec<Vec<f32>>, g: &std::ops::Range<usize>| -> f32 {
+        let v: Vec<f32> = g.clone().map(|k| spread(&of[k])).collect();
+        if v.is_empty() { f32::NAN } else { v.iter().sum::<f32>() / v.len() as f32 }
+    };
+    let quick = [mean_of(&quicks, &groups[0]), mean_of(&quicks, &groups[1]), mean_of(&quicks, &groups[2])];
+    let slow = [mean_of(&slows, &groups[0]), mean_of(&slows, &groups[1]), mean_of(&slows, &groups[2])];
+    let mut pairs = Vec::new();
+    for i in 1..count.min(8) {
+        for j in i + 1..count.min(8) {
+            let (a, b) = (&tracks[i], &tracks[j]);
+            let (ma, mb) = (a.iter().sum::<f32>() / frames as f32, b.iter().sum::<f32>() / frames as f32);
+            let cov: f32 = a.iter().zip(b).map(|(x, y)| (x - ma) * (y - mb)).sum();
+            let (va, vb): (f32, f32) = (a.iter().map(|x| (x - ma).powi(2)).sum(), b.iter().map(|y| (y - mb).powi(2)).sum());
+            pairs.push(cov / (va * vb).sqrt().max(1e-9));
+        }
+    }
+    let locks: Vec<f32> = turns[1..count.min(8)].iter().map(|t| (t.0 * t.0 + t.1 * t.1).sqrt() / frames as f32).collect();
+    Texture {
+        crest: median(&crests),
+        aligned,
+        buzz: median(&buzzes),
+        locked: locks.iter().sum::<f32>() / locks.len().max(1) as f32,
+        places: turns[1..].iter().map(|t| (t.1.atan2(t.0) / (2.0 * PI)).rem_euclid(1.0)).collect(),
+        quick,
+        slow,
+        together: pairs.iter().sum::<f32>() / pairs.len().max(1) as f32,
+        breath,
+    }
+}
+
+/// The recordings and the model beyond the averaged spectrum, note by note: the shape of the
+/// wave (how much of a pulse per period the partials make, whether they keep their places),
+/// how the partials move while the note is held and whether together, the noise between the
+/// partials against the partials beside it (by octave from 250 Hz)
+/// (KLANG_REF_DIR=<folder> KLANG_REF_INSTRUMENT=sax
+/// cargo test --release -p klang-dsp blown_texture -- --ignored --nocapture).
+#[test]
+#[ignore]
+fn blown_texture() {
+    let Ok(dir) = std::env::var("KLANG_REF_DIR") else { return };
+    let which = std::env::var("KLANG_REF_INSTRUMENT").unwrap_or_else(|_| "sax".into());
+    let Some(s) = SOURCES.iter().find(|s| s.name == which) else { return };
+    let (v, velocities) = voicing_for(s.name);
+    let show = |tag: &str, dynamic: &str, midi: f32, m: &Measure, t: &Texture| {
+        // the noise against the mean of the two partials beside it, by octave from 250 Hz
+        let mut by: Vec<Vec<f32>> = vec![Vec::new(); 5];
+        for i in 0..m.noise.len().saturating_sub(1) {
+            let b = (((i as f32 + 1.5) * m.f0) / 250.0).log2().floor();
+            if b >= 0.0 && (b as usize) < by.len() {
+                by[b as usize].push(m.noise[i] - 0.5 * (m.partials[i] + m.partials[i + 1]));
+            }
+        }
+        eprintln!(
+            "TEX {tag} {dynamic} {midi:.0}: crest {:.1} (in step {:.1}) buzz {:.1} locked {:.2} | quick {:.2}/{:.2}/{:.2} dB slow {:.2}/{:.2}/{:.2} dB together {:+.2} | breath {:.0} dB burst {:.1} @{:.2} | noise under partials {} dB | places {}",
+            t.crest,
+            t.aligned,
+            t.buzz,
+            t.locked,
+            t.quick[0],
+            t.quick[1],
+            t.quick[2],
+            t.slow[0],
+            t.slow[1],
+            t.slow[2],
+            t.together,
+            t.breath.0,
+            t.breath.1,
+            t.breath.2,
+            by.iter().map(|v| format!("{:.0}", median(v))).collect::<Vec<_>>().join(" "),
+            t.places.iter().map(|p| format!("{p:.2}")).collect::<Vec<_>>().join(" ")
+        );
+    };
+    for (d, dynamic) in DYNAMICS.iter().enumerate() {
+        for (range, first) in s.scales {
+            let path = std::path::Path::new(&dir).join(s.name).join(format!("{}.{dynamic}.{range}.aiff", s.prefix));
+            let Some((x, sr)) = read_aiff(&path) else { continue };
+            for (k, &(a, e)) in notes_in(&x, sr).iter().enumerate() {
+                let midi = first + k as f32;
+                if (midi as i32) % 3 != 0 {
+                    continue;
+                }
+                let Some(m) = measure(&x, sr, a, e, midi) else { continue };
+                show("REF", dynamic, midi, &m, &texture(&x, sr, a, e, m.f0, &m.partials));
+                let secs = (e - a) as f32 / sr;
+                let lead = (0.2 * sr) as usize;
+                let mut y = vec![0.0f32; lead];
+                y.extend(render(&[NoteSpec::new(0.0, secs, midi, velocities[d])], secs + 0.3, sr, v, &Touch { vibrato: 0.0, ..Touch::default() }));
+                let end = lead + (secs * sr) as usize;
+                if let Some(m) = measure(&y, sr, lead, end, midi) {
+                    show("MOD", dynamic, midi, &m, &texture(&y, sr, lead, end, m.f0, &m.partials));
                 }
             }
         }

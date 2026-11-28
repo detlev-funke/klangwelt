@@ -20,7 +20,10 @@
 //!   are fuller and its highs milder ([`Voicing::warm`]);
 //! * no two notes have quite the same colour (a few dB up or down per partial), and every
 //!   cycle is a little different from the last (a grain on the tone itself, which is all
-//!   the noise brass has up high); a flute has its breath beside the tone.
+//!   the noise brass has up high); a flute has its breath beside the tone;
+//! * a reed buzzes: a saxophone's upper partials make one pulse per period, and no pulse
+//!   falls quite where the last one did – its roughness sits on that pulse, the body of
+//!   the tone below stands still.
 //!
 //! **The player.** The loudness has the shape players give a note: a fast rise (an accent
 //! overshoots), long notes bloom, tongued ones taper, the last one of a phrase fades. The
@@ -64,6 +67,11 @@ const GRAIN: f32 = 0.0055;
 /// While a note is softer than it is held (its attack, its end), the fall above the knee grows:
 /// per dB by this share of what lies between the softest and the hardest note, per dB of velocity.
 const TILT_PER_DB: f32 = 0.73;
+/// A reed's buzz: no pulse falls quite where the last one did. How far the partials above
+/// the knee are early or late, all together (radians of the fundamental at mf, between
+/// about f and e′ flat; measured on an alto saxophone: a quarter of a percent of the
+/// period – less on lower and on higher notes, more when played softly).
+const RASP: f32 = 0.0161;
 
 /// No two notes of a real instrument have quite the same colour: partial `k` of the note
 /// `midi` a little stronger or weaker (−1…1, always the same for the same note).
@@ -331,6 +339,7 @@ pub struct BlownVoice {
     sway_to: [f32; PARTIALS],
     sway_k: f32,
     sway_depth: f32,
+    sway_every: u32,
     ticks: u32,
     /// the partials: the envelope at each one, kHz above the knee, the tube taken out of it,
     /// where in the period it peaks (the first two in step, the others each somewhere else)
@@ -350,6 +359,10 @@ pub struct BlownVoice {
     grain: f32,
     grain_a: f32,
     grain_depth: f32,
+    /// the buzz jitters in time: how far (radians of the fundamental per unit of grain; 0 =
+    /// not at all), and how many partials below it stay steady
+    rasp: f32,
+    body: usize,
     /// breath beside the tone
     air: f32,
     air_now: f32,
@@ -461,7 +474,7 @@ impl BlownVoice {
             env[k] = 10f32.powf(db / 20.0);
             above[k] = crate::voicing::above(f, f0, v.knee_hz, v.shelf, v.reach);
             undo[k] = 1.0 / (tube * hp).max(1e-3);
-            let lag = -2.0 * PI * SPREAD_SECS * SPREAD_HZ * (f / SPREAD_HZ).atan() + if k >= 2 { PI * uneven(977.0, k) } else { 0.0 };
+            let lag = -2.0 * PI * SPREAD_SECS * SPREAD_HZ * (f / SPREAD_HZ).atan() + if k >= 2 { v.scatter * PI * uneven(977.0, k) } else { 0.0 };
             (turn_s[k], turn_c[k]) = lag.sin_cos();
         }
 
@@ -484,7 +497,7 @@ impl BlownVoice {
             start,
             loud: LOUD * 10f32.powf((register - SOFTER_DB * (1.0 - velocity)) / 20.0) * (1.0 + 0.06 * rng.next()),
             rise: rise.max(0.004),
-            first: first.min(1.0),
+            first: (first + (1.0 - first) * (1.0 - v.bloom)).min(1.0),
             bloom,
             there,
             over,
@@ -497,7 +510,7 @@ impl BlownVoice {
             tilt: tilt.clamp(1.5, 60.0),
             per_db: TILT_PER_DB * (v.tilt_soft - v.tilt_hard) / SOFTER_DB,
             per_flux: 0.7 * (v.tilt_soft + v.tilt_hard) / 20.5,
-            settle: -settle * (v.settle * (1.0 + 0.64 * (1.0 - crisp)) + v.settle_low * (v.low_midi - n.midi).clamp(0.0, 12.0)) * (1.0 + 0.35 * rng.next()),
+            settle: -settle * (v.settle * (1.0 + 0.64 * (1.0 - crisp)) + v.settle_low * (v.low_midi - n.midi).clamp(0.0, 12.0)) * (1.0 + 0.35 * rng.next()) * (1.0 + v.settle_loud * (velocity * velocity - 0.38)).max(0.0),
             settle_secs: v.settle_secs.max(0.01),
             overshoot: v.overshoot,
             glide: if start == Start::Slurred { 100.0 * (ph.from - n.midi).clamp(-12.0, 12.0) } else { 0.0 },
@@ -514,8 +527,9 @@ impl BlownVoice {
             shimmers: alive * v.shimmer,
             sway: [0.0; PARTIALS],
             sway_to: [0.0; PARTIALS],
-            sway_k: 1.0 - (-dt / 0.04).exp(),
-            sway_depth: 1.1 * alive * v.shimmer.min(1.5),
+            sway_k: 1.0 - (-dt / v.sway_secs).exp(),
+            sway_depth: 1.1 * alive * v.shimmer.min(1.5) * v.sway,
+            sway_every: ((v.sway_secs / 0.04).round() as u32).max(1),
             ticks: 0,
             count,
             phase: 0.0,
@@ -532,6 +546,8 @@ impl BlownVoice {
             grain: 0.0,
             grain_a,
             grain_depth: alive * v.grain * GRAIN * (293.0 / f0).sqrt().clamp(0.5, 1.2) * (0.75 + 0.6 * velocity * velocity) / (grain_a / (3.0 * (2.0 - grain_a))).sqrt(),
+            rasp: if v.rasp > 0.01 { alive * v.rasp * RASP * (f0 / 200.0).powi(2).min(1.0) * (300.0 / f0).powf(1.3).min(1.0) * 10f32.powf(17.0 * (0.62 - velocity) / 20.0) / (grain_a / (3.0 * (2.0 - grain_a))).sqrt() } else { 0.0 },
+            body: ((v.knee_hz / f0) as usize).clamp(1, count),
             air: 0.03 * v.air * p.air.clamp(0.0, 8.0) * LOUD * (0.5 + 0.5 * velocity),
             air_now: 0.0,
             air_lo: [0.0; 3],
@@ -579,9 +595,10 @@ impl BlownVoice {
         self.ticks += 1;
         let shimmer = self.shimmers * self.shimmer.step(n, &mut self.rng);
         let flux = self.shimmers * self.flux.step(n, &mut self.rng);
-        // one partial after the other gets a new place to wander to (each about every 85 ms)
-        let turn = (n % 256) as usize;
-        if turn < self.count {
+        // one partial after the other gets a new place to wander to (each about every 85 ms;
+        // a slower sway takes its turns further apart)
+        let turn = ((n / self.sway_every) % 256) as usize;
+        if n % self.sway_every == 0 && turn < self.count {
             self.sway_to[turn] = self.sway_depth * self.rng.next();
         }
         let mut wave = 0.0;
@@ -649,12 +666,36 @@ impl BlownVoice {
         let (s1, c1) = (2.0 * PI * self.phase).sin_cos();
         let (mut s, mut c) = (s1, c1);
         let mut flow = 0.0f32;
-        for k in 0..self.count {
-            self.amp[k] += self.step[k];
-            flow += self.amp[k] * (c * self.turn_c[k] - s * self.turn_s[k]);
-            let c2 = c * c1 - s * s1;
-            s = s * c1 + c * s1;
-            c = c2;
+        if self.rasp == 0.0 {
+            for k in 0..self.count {
+                self.amp[k] += self.step[k];
+                flow += self.amp[k] * (c * self.turn_c[k] - s * self.turn_s[k]);
+                let c2 = c * c1 - s * s1;
+                s = s * c1 + c * s1;
+                c = c2;
+            }
+        } else {
+            // a reed: the body of the tone stands still, the buzz above it comes a moment
+            // early or late – all its partials together, so the pulse they make is whole
+            for k in 0..self.body {
+                self.amp[k] += self.step[k];
+                flow += self.amp[k] * (c * self.turn_c[k] - s * self.turn_s[k]);
+                let c2 = c * c1 - s * s1;
+                s = s * c1 + c * s1;
+                c = c2;
+            }
+            let e = self.rasp * self.grain;
+            let (se, ce) = (e - e * e * e / 6.0, 1.0 - 0.5 * e * e + e * e * e * e / 24.0);
+            let (s1, c1) = (s1 * ce + c1 * se, c1 * ce - s1 * se);
+            let (sa, ca) = ((self.body + 1) as f32 * e).sin_cos();
+            (s, c) = (s * ca + c * sa, c * ca - s * sa);
+            for k in self.body..self.count {
+                self.amp[k] += self.step[k];
+                flow += self.amp[k] * (c * self.turn_c[k] - s * self.turn_s[k]);
+                let c2 = c * c1 - s * s1;
+                s = s * c1 + c * s1;
+                c = c2;
+            }
         }
         // no cycle is quite like the last: slow noise on the tone itself – it follows the
         // tone's own spectrum and is gone when the tone is
@@ -776,6 +817,30 @@ mod tests {
         assert!(x.iter().all(|v| v.is_finite() && v.abs() < 1.0));
         let tail = &x[((0.8 + RELEASE) * SR) as usize..];
         assert!(tail.iter().all(|v| v.abs() < 1e-4), "silent afterwards");
+    }
+
+    #[test]
+    fn a_reeds_buzz_is_a_pulse_that_never_falls_quite_where_the_last_one_did() {
+        use crate::voicing::SAX;
+        // a note with a whole number of samples per period, its pitch held still: what is
+        // left of the highs (the difference of neighbours) when the period before is
+        // taken away, and how much of a peak per period the highs make
+        let period = 200usize;
+        let midi = 69.0 + 12.0 * (SR / period as f32 / 440.0).log2();
+        let still = Voicing { wander: 0.0, settle: 0.0, settle_low: 0.0, ..SAX };
+        let highs = |v: &Voicing| -> Vec<f32> {
+            let x = render(&[NoteSpec::new(0.0, 1.0, midi, 0.7)], 1.2, SR, v, &Touch { vibrato: 0.0, ..Touch::default() });
+            let (a, e) = ((0.4 * SR) as usize, (0.8 * SR) as usize);
+            (a..e).map(|i| x[i] - x[i - 1]).collect()
+        };
+        let rms = |v: &[f32]| (v.iter().map(|x| x * x).sum::<f32>() / v.len() as f32).sqrt();
+        let unlike = |h: &[f32]| rms(&(period..h.len()).map(|i| h[i] - h[i - period]).collect::<Vec<_>>()) / rms(h);
+        let peak = |h: &[f32]| h.iter().fold(0.0f32, |m, v| m.max(v.abs())) / rms(h);
+        let (reed, smooth, scattered) = (highs(&still), highs(&Voicing { rasp: 0.0, ..still }), highs(&Voicing { scatter: 1.0, ..still }));
+        assert!(unlike(&reed) > 3.0 * unlike(&smooth), "the buzz jitters: {} against {}", unlike(&reed), unlike(&smooth));
+        assert!(unlike(&reed) < 0.5, "and is still a tone: {}", unlike(&reed));
+        assert!(peak(&reed) > 1.15 * peak(&scattered), "a pulse per period: {} against {}", peak(&reed), peak(&scattered));
+        assert!(reed.iter().all(|v| v.is_finite()));
     }
 
     #[test]

@@ -13,7 +13,9 @@
 //! a lower knee, fuller lows). The recordings were made close and on the bell's axis; for
 //! the trumpet their thin lows are met halfway with what is published for trumpets in a room.
 //! The saxophone's spectrum numbers are from `blown_fit` (all its notes at once): its upper
-//! partials come and go as one above the body of the tone – a shelf, not a slope.
+//! partials come and go as one above the body of the tone – a shelf, not a slope; and what
+//! `blown_texture` shows of a held note beyond its spectrum: the pulse its upper partials
+//! make, the rasp on that pulse, how still it stands.
 //!
 //! Between the measured instruments the controls blend: brass along its size (trumpet …
 //! tuba), woodwinds by size and breath (flute, oboe, saxophone, bassoon) and by how hollow
@@ -68,18 +70,36 @@ pub struct Voicing {
     /// How much later than the loudness the brightness comes in the attack (1 = the
     /// trumpet's; a reed's buzz is there almost at once).
     pub lag: f32,
+    /// How much a long note blooms after its rise (1 = as brass does: it swells for a fifth
+    /// of a second; 0 = it is there with the attack, as a saxophone's is).
+    pub bloom: f32,
     /// Where the pitch starts (cents flat), more per semitone below `low_midi`, seconds until
-    /// it is there, and how far it swings over on the way (0…1).
+    /// it is there, how far it swings over on the way (0…1), and how much further off it
+    /// starts when blown hard (0 = no further; a saxophone scoops into its loud notes).
     pub settle: f32,
     pub settle_low: f32,
     pub low_midi: f32,
     pub settle_secs: f32,
     pub overshoot: f32,
+    pub settle_loud: f32,
     /// Held: wander of the pitch, of loudness and brightness, the grain of the tone itself
     /// (1 = the trumpet's).
     pub wander: f32,
     pub shimmer: f32,
     pub grain: f32,
+    /// Each partial's own wander: how far against the shimmer (1 = as far), and how slowly
+    /// (seconds; a held saxophone note stands still from moment to moment, its partials
+    /// drift over a third of a second and more).
+    pub sway: f32,
+    pub sway_secs: f32,
+    /// How far the partials from the third on are scattered within the period (1 = each at
+    /// a place of its own, as a room mixes them; 0 = all at one: a pulse per period, a
+    /// reed's buzz).
+    pub scatter: f32,
+    /// No pulse of that buzz falls quite where the last one did: how much the partials
+    /// above the knee jitter in time, all together (1 = an alto saxophone's; 0 = not at
+    /// all). This is a reed's roughness – it sits on the pulse, not beside the tone.
+    pub rasp: f32,
     /// Breath beside the tone (1 = the trumpet's little), and where its noise lies (Hz).
     pub air: f32,
     pub air_low_hz: f32,
@@ -139,6 +159,12 @@ impl Voicing {
             envelope,
             knee_hz: geo(&|v| v.knee_hz),
             lag: lin(&|v| v.lag),
+            bloom: lin(&|v| v.bloom),
+            settle_loud: lin(&|v| v.settle_loud),
+            sway: lin(&|v| v.sway),
+            sway_secs: lin(&|v| v.sway_secs),
+            scatter: lin(&|v| v.scatter),
+            rasp: lin(&|v| v.rasp),
             shelf: lin(&|v| v.shelf),
             reach: lin(&|v| v.reach),
             tilt_soft: geo(&|v| v.tilt_soft),
@@ -194,6 +220,12 @@ pub const TRUMPET: Voicing = Voicing {
     tilt_octave: 0.84,
     tilt_midi: 60.0,
     lag: 1.0,
+    bloom: 1.0,
+    settle_loud: 0.0,
+    sway: 1.0,
+    sway_secs: 0.04,
+    scatter: 1.0,
+    rasp: 0.0,
     shelf: 0.0,
     reach: 0.3,
     lift: 0.0,
@@ -432,12 +464,20 @@ pub const OBOE: Voicing = Voicing {
 
 /// Alto saxophone: a body below 600 Hz, and all the partials above it as one – the fall is
 /// a shelf (in dB: 13.5 blown hard, 38.5 at the softest), there almost with the attack.
+/// Those partials make a pulse per period that never falls quite alike (its rasp); the
+/// held note stands still, its partials drift slowly; no bloom, a scoop into loud notes.
 pub const SAX: Voicing = Voicing {
     envelope: [-28.4, -24.4, -20.4, -16.4, -12.4, -8.0, -0.9, -0.4, -3.7, 0.0, -4.5, -10.9, -6.4, -4.6, -5.3, -3.4, -9.1, -6.7, -12.6, -23.0, -27.4, -26.0, -32.3, -35.2, -40.2, -43.2],
     knee_hz: 600.0,
     shelf: 1.0,
     reach: 0.3,
     lag: 0.2,
+    bloom: 0.0,
+    settle_loud: 2.3,
+    sway: 5.0,
+    sway_secs: 0.3,
+    scatter: 0.25,
+    rasp: 1.0,
     lift: 5.8,
     first_soft: 6.3,
     tilt_soft: 38.5,
@@ -448,10 +488,12 @@ pub const SAX: Voicing = Voicing {
     uneven_db: 4.0,
     rise: 0.022,
     rise_soft: 0.025,
-    settle: 12.0,
-    settle_secs: 0.15,
+    settle: 4.5,
+    settle_low: 0.8,
+    low_midi: 60.0,
+    settle_secs: 0.38,
     wander: 0.8,
-    shimmer: 1.8,
+    shimmer: 0.35,
     grain: 0.5,
     air: 0.8,
     air_low_hz: 400.0,
@@ -562,6 +604,10 @@ mod tests {
         // the saxophone's shelf and its quick buzz stay its own
         assert!(woodwind(0.55, 0.21, 0.0).shelf > 0.99 && woodwind(0.15, 0.705, 0.0).shelf < 0.001 && woodwind(0.45, 0.435, 1.0).shelf == 0.0);
         assert!(woodwind(0.55, 0.21, 0.0).lag < 0.21 && woodwind(0.25, 0.06, 0.0).lag > 0.999 && brass(0.12).lag == 1.0);
+        let (sax, oboe) = (woodwind(0.55, 0.21, 0.0), woodwind(0.25, 0.06, 0.0));
+        assert!(sax.rasp > 0.99 && sax.scatter < 0.26 && sax.bloom < 0.01 && sax.sway_secs > 0.29, "{sax:?}");
+        assert!(oboe.rasp < 0.01 && oboe.scatter > 0.999 && oboe.bloom > 0.999 && (oboe.sway_secs / 0.04).round() == 1.0, "{oboe:?}");
+        assert!(brass(0.12).rasp == 0.0 && brass(0.12).scatter == 1.0 && brass(0.7).bloom == 1.0 && brass(0.7).sway == 1.0 && brass(0.7).settle_loud == 0.0);
         // in between: something of both
         let mid = brass(0.4);
         assert!(mid.knee_hz < FLUGELHORN.knee_hz && mid.knee_hz > TROMBONE.knee_hz);

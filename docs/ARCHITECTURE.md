@@ -1346,6 +1346,20 @@ recording.
       trumpet's – measured: the upper partials are 10 ms behind the first, not 50).
       With a straight fall fitted to the same notes the saxophone was half as bright as
       the recordings and was heard as beside the mark.
+      Matching the averaged spectrum was not enough – it was still heard as artificial.
+      What the recordings show beyond it (`blown_texture`), and the model now has:
+      the partials above the body make **one pulse per period** (`Voicing::scatter`
+      0.25: nearly all at one place; scattered, as the other winds have them, the buzz
+      is gone); **no pulse falls quite where the last one did** (`Voicing::rasp`, `RASP`:
+      the partials above the knee are early or late together by a quarter of a percent
+      of the period, the body stands still – so what does not repeat sits on the pulse
+      and grows with the frequency, 20 dB under the partials at 3 kHz, instead of lying
+      beside the tone as hiss); a held note **stands still from moment to moment**
+      (the fundamental moves by 0.1 dB, not 0.5) while its partials drift apart slowly
+      (`shimmer` 0.35, `sway` over 0.3 s); it is **at its loudness with the attack**
+      (`bloom` 0: no swell after the rise) and **scoops** into loud and low notes
+      (`settle_loud`, `settle_low`: 5 cents at mf, 12 at ff, 25 on its lowest notes,
+      gone after a sixth of a second).
     - **The room** (`room_db`, `Voicing::warm`): the recordings were made close and on the
       instrument's axis – thin lows, bright highs. As a room gives an instrument back, the
       lows are fuller and the highs milder (about 2 dB per octave around 1 kHz, by the
@@ -1391,6 +1405,10 @@ recording.
       once (least squares over the partials that stand clear of the noise: the envelope,
       the fall for pp, mf and ff, `lift`, `first_soft` – tried with several knees, falls
       per octave and shelves; this is where the saxophone's shelf showed),
+      `blown_texture` compares what a held note is like beyond its spectrum (how much of
+      a pulse per period the upper partials make, how the partials move and whether
+      together, what does not repeat from period to period and where in the period it
+      sits, the noise against the partials beside it),
       `blown_reference` compares note by note, `blown_side_by_side` writes
       real and model one after the other for the ear. The flugelhorn is derived from the
       trumpet (no recording). `wind_compare` (klang-app) renders every starting point as it

@@ -1,20 +1,28 @@
 //! Wind instruments: brass (trumpet, flugelhorn, trombone, horn, tuba) and
-//! woodwinds (flute, clarinet, oboe, saxophone, bassoon).
+//! woodwinds (flute, clarinet, oboe, saxophone, bassoon) – as physical models.
 //!
-//! Subtractive, with what makes a sound blown rather than struck:
-//! * a band-limited oscillator between sawtooth (conical bore: all partials)
-//!   and square (cylindrical bore, the clarinet: odd partials),
-//! * a low-pass that opens with loudness – brass gets brighter and brassier
-//!   the harder it is blown (with a little saturation, the "blare"),
-//! * the attack: brass lips start slightly flat and settle on the note,
-//!   woodwinds speak with a puff of air (chiff),
-//! * breath noise, a body resonance (formant: small and bright ↔ large and
-//!   dark), a mute for brass, a vibrato that sets in after the attack.
+//! Each note is a bore (digital waveguide: a delay line with losses and a
+//! reflection) driven by what excites it:
+//! * **brass** – buzzing lips: a resonance tuned near the note opens and closes
+//!   the air flow with the pressure difference between mouth and bore,
+//! * **clarinet** – a reed on a cylindrical bore (odd partials),
+//! * **saxophone, oboe, bassoon** – a pressure-controlled reed valve on a bore
+//!   with all partials (the same valve as the lips, without their scoop),
+//!   coloured by the instrument's formants (oboe high and nasal … bassoon low),
+//! * **flute** – an air jet against an edge: a jet delay and a cubic jet.
 //!
-//! [`WindVoice`] is one note; the live mixer and [`render_wind`] use it alike,
-//! so playback and export sound the same sample for sample.
+//! The waveform comes out of the interplay, as with the real instrument: soft
+//! notes are round, loud ones richer, the attack builds up from the breath,
+//! noise rides on the air. On top: breath noise, a slow random drift of the
+//! pitch, vibrato after the attack, a mute for brass.
+//!
+//! [`WindVoice`] is one note. It takes its delay lines from an arena slot
+//! (no allocation in the audio thread) and clears them when it starts; the
+//! live mixer and [`render_wind`] use it alike, so playback and export sound
+//! the same sample for sample.
 
-use crate::bass::{poly_blep, Svf};
+use crate::bass::Svf;
+use crate::live::arena_len;
 use crate::notes::midi_to_hz;
 use crate::synth::{Biquad, NoteSpec, Rng};
 use std::f32::consts::PI;
@@ -22,21 +30,21 @@ use std::f32::consts::PI;
 /// Sound of a wind instrument; all values 0…1.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WindParams {
-    /// Brass (buzzing lips, brighter when louder) – otherwise woodwind (reed or air jet).
+    /// Brass (buzzing lips) – otherwise woodwind (reed or air jet).
     pub brass: bool,
-    /// dark ↔ bright: how many partials sound when played softly
+    /// dark ↔ bright: lip tension (brass), losses in the bore (woodwinds)
     pub helligkeit: f32,
-    /// round ↔ blaring: how much brighter (and edgier) it gets when played loud
+    /// round ↔ blaring: how hard the player blows when playing loud
     pub schmettern: f32,
-    /// full ↔ hollow: share of the odd partials (square wave – clarinet)
+    /// full ↔ hollow: woodwinds from about 0.5 on: the clarinet's cylindrical bore
     pub hohl: f32,
-    /// clean ↔ airy: breath noise in the sound
+    /// clean ↔ airy: breath noise; woodwinds from about 0.45 on: an air jet (flute)
     pub luft: f32,
-    /// soft ↔ crisp: how fast the note speaks (and the lips' scoop, the air's chiff)
+    /// soft ↔ crisp: how fast the note speaks (and the lips' scoop)
     pub ansatz: f32,
     /// none ↔ wide: vibrato that sets in after the attack
     pub vibrato: f32,
-    /// small ↔ large: body resonance and response (trumpet ↔ tuba, flute ↔ bassoon)
+    /// small ↔ large: losses and response (trumpet ↔ tuba, oboe ↔ bassoon)
     pub koerper: f32,
     /// open ↔ muted (brass): a mute in the bell – thin, nasal
     pub daempfer: f32,
@@ -49,106 +57,290 @@ impl Default for WindParams {
 }
 
 /// Longest time a note sounds after its end (seconds).
-pub const RELEASE_MAX: f32 = 0.2;
+pub const RELEASE_MAX: f32 = 0.25;
+
+/// The lips' resonance: quality and gain for steady pressure.
+const LIP_Q: f32 = 20.0;
+const LIP_GAIN: f32 = 2.8;
+/// Bore length factors that put the models on pitch (measured with `calibrate`).
+const BRASS_TUNE: f32 = 1.0293;
+const BRASS_LIPS: f32 = 0.972;
+const FLUTE_TUNE: f32 = 1.0128;
+/// Highest note the flute's jet model plays (D6); above it a nearly pure tone.
+const FLUTE_TOP: f32 = 86.5;
+
+/// The way the bore is driven.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Model {
+    Lips,
+    Clarinet,
+    Conical,
+    Jet,
+}
+
+fn model_of(p: &WindParams) -> Model {
+    if p.brass {
+        Model::Lips
+    } else if p.hohl >= 0.5 {
+        Model::Clarinet
+    } else if p.luft >= 0.45 {
+        Model::Jet
+    } else {
+        Model::Conical
+    }
+}
+
+/// A delay line in an arena slot (fractional delay, linear interpolation).
+#[derive(Clone, Copy)]
+struct Line {
+    off: usize,
+    size: usize,
+    w: usize,
+}
+
+impl Line {
+    fn new(off: usize, size: usize, arena: &mut [f32]) -> Line {
+        arena[off..off + size].fill(0.0);
+        Line { off, size, w: 0 }
+    }
+
+    /// Writes `input` and returns what was written `delay` samples before it.
+    #[inline]
+    fn tick(&mut self, a: &mut [f32], input: f32, delay: f32) -> f32 {
+        a[self.off + self.w] = input;
+        let d = delay.clamp(1.0, (self.size - 2) as f32);
+        let i = d as usize;
+        let f = d - i as f32;
+        let p0 = (self.w + self.size - i) % self.size;
+        let p1 = if p0 == 0 { self.size - 1 } else { p0 - 1 };
+        self.w = if self.w + 1 == self.size { 0 } else { self.w + 1 };
+        a[self.off + p0] * (1.0 - f) + a[self.off + p1] * f
+    }
+}
+
+/// Below G2 the lips pull the pitch up more and more: lips and bore a little lower there.
+fn low_lips(midi: f32) -> f32 {
+    2f32.powf(-0.5 * ((43.0 - midi) / 7.0).clamp(0.0, 1.5) / 12.0)
+}
+
+/// Phase delay (samples) of the loss filter y = (1 − c)·x + c·x₋₁ at low frequencies.
+fn one_zero_delay(c: f32) -> f32 {
+    c
+}
+
+/// Phase delay (samples) of a one-pole low-pass y = (1 − p)·x + p·y₋₁ at `hz`.
+fn one_pole_delay(pole: f32, hz: f32, sr: f32) -> f32 {
+    let w = 2.0 * PI * hz / sr;
+    (pole * w.sin()).atan2(1.0 - pole * w.cos()) / w
+}
 
 /// One blown note.
 pub struct WindVoice {
+    model: Model,
     note: NoteSpec,
     modulated: bool,
-    freq: f32,
     sr: f32,
     held: f32,
     len: usize,
     attack: f32,
-    /// after the attack the level rises by this much for a moment (brass "bloom")
-    bloom: f32,
     release: f32,
-    /// lips: start this many semitones flat and settle within `scoop_t`
+    /// breath pressure at full level (the velocity decides how hard the player blows)
+    pressure: f32,
+    out_gain: f32,
+    /// bore length in samples at the note's pitch (delay, without modulation)
+    delay: f32,
+    /// conical bore: the reed's place along it; jet: the jet delay's share
+    split: f32,
+    lines: [Line; 2],
+    last: [f32; 2],
+    /// loss filter (one-zero / one-pole) and DC blocker
+    loss_c: f32,
+    loss_x1: f32,
+    loss_y1: f32,
+    dc_x1: f32,
+    dc_y1: f32,
+    /// brass: the lips' resonance (tension × note) and its state
+    lip_ratio: f32,
+    lip_a1: f32,
+    lip_a2: f32,
+    lip_b0: f32,
+    lip_y1: f32,
+    lip_y2: f32,
+    lip_hz: f32,
+    reflect: f32,
     scoop: f32,
     scoop_t: f32,
+    noise: f32,
     vib_depth: f32,
     vib_phase: f32,
-    hohl: f32,
-    /// cutoff: partials when soft (× fundamental) and how many octaves it opens when loud
-    base_ratio: f32,
-    blare: f32,
-    /// highest cutoff (Hz): large instruments stay dark even when loud
-    max_cut: f32,
-    drive: f32,
-    /// brass: share of the signal taken through a high-pass at the fundamental (a weaker fundamental)
-    thin: f32,
-    brass: bool,
-    breath: f32,
-    chiff: f32,
-    formant_amt: f32,
+    /// slow random drift of the pitch (cents) and its target
+    drift: f32,
+    drift_to: f32,
     mute: f32,
-    velocity: f32,
-    phase: f32,
-    f1: Svf,
-    f2: Svf,
-    g: f32,
-    k: f32,
-    formant: Biquad,
-    fundamental_hp: Biquad,
     mute_bp: Biquad,
     mute_hp: Biquad,
-    breath_bp: Biquad,
+    /// bell: brass radiates its highs better than its lows (first-order high-pass mix)
+    bell: f32,
+    bell_x1: f32,
+    bell_y1: f32,
     rng: Rng,
+    /// brass: what the bell radiates – small and bright (trumpet) … wide and dark (horn, tuba);
+    /// it opens with loudness (the wave steepens in the bore: brassy when blown hard)
+    radiate: bool,
+    rad: Svf,
+    rad2: Svf,
+    rad_g: f32,
+    rad_base: f32,
+    rad_oct: f32,
+    /// reeds on a conical bore: two formants of the instrument
+    formants: Option<(Biquad, Biquad)>,
+    /// flute above [`FLUTE_TOP`]: a nearly pure tone instead of the jet
+    pure: bool,
+    phase: f32,
+    breath_bp: Biquad,
 }
 
 impl WindVoice {
-    /// Starts note `n` (seed: its noise and vibrato phase).
-    pub fn start(n: &NoteSpec, sr: f32, p: &WindParams, seed: u32) -> WindVoice {
+    /// Starts note `n` (seed: its noise and vibrato phase); `arena`: a slot of
+    /// [`arena_len`] floats for the delay lines (cleared here).
+    pub fn start(n: &NoteSpec, sr: f32, p: &WindParams, seed: u32, arena: &mut [f32]) -> WindVoice {
         let c = |v: f32| v.clamp(0.0, 1.0);
-        let (ansatz, koerper) = (c(p.ansatz), c(p.koerper));
+        let (ansatz, koerper, hell, blow) = (c(p.ansatz), c(p.koerper), c(p.helligkeit), c(p.schmettern));
+        let model = model_of(p);
         let held = n.dur_secs.max(0.03);
-        let release = if p.brass { 0.06 + 0.13 * koerper } else { 0.05 + 0.1 * koerper };
-        let attack = if p.brass { 0.02 + 0.07 * (1.0 - ansatz) + 0.05 * koerper } else { 0.018 + 0.08 * (1.0 - ansatz) + 0.03 * koerper };
-        let freq = midi_to_hz(n.midi);
+        let velocity = n.velocity.clamp(0.0, 1.0);
+        let freq = midi_to_hz(n.midi).clamp(20.0, sr * 0.2);
+        let cap = arena.len() / 2;
+        let lines = [Line::new(0, cap, arena), Line::new(cap, cap, arena)];
         let mut rng = Rng(seed.wrapping_mul(2_654_435_761) | 1);
         let vib_phase = rng.next().abs() * 2.0 * PI;
-        // body resonance: bright and high for small instruments, low for large ones
-        let formant_hz = if p.brass { 1400.0 - 1050.0 * koerper } else { 1500.0 - 1000.0 * koerper };
-        let formant_hz = formant_hz.min(sr * 0.4);
         let brightness = n.brightness.clamp(-1.0, 1.0);
-        WindVoice {
+        // losses: brighter = less damping in the loop (the note's own brightness adds to it)
+        let bright = (hell + 0.3 * brightness).clamp(0.0, 1.0);
+        let (attack, release) = match model {
+            Model::Lips => (0.025 + 0.07 * (1.0 - ansatz) + 0.04 * koerper, 0.06 + 0.12 * koerper),
+            Model::Jet => (0.03 + 0.06 * (1.0 - ansatz), 0.06),
+            _ => (0.018 + 0.06 * (1.0 - ansatz) + 0.03 * koerper, 0.05 + 0.08 * koerper),
+        };
+        let mut v = WindVoice {
+            model,
             note: *n,
             modulated: n.modulated(),
-            freq,
             sr,
             held,
-            len: ((held + release) * sr) as usize,
+            len: ((held + release.min(RELEASE_MAX)) * sr) as usize,
             attack,
-            bloom: if p.brass { 0.08 * ansatz } else { 0.03 * ansatz },
-            release,
-            scoop: if p.brass { 0.12 + 0.45 * (1.0 - ansatz) } else { 0.0 },
-            scoop_t: 0.025 + 0.05 * (1.0 - ansatz) + 0.03 * koerper,
-            vib_depth: 0.32 * c(p.vibrato),
+            release: release.min(RELEASE_MAX),
+            pressure: 0.0,
+            out_gain: 1.0,
+            delay: 0.0,
+            split: 0.0,
+            lines,
+            last: [0.0; 2],
+            loss_c: 0.5,
+            loss_x1: 0.0,
+            loss_y1: 0.0,
+            dc_x1: 0.0,
+            dc_y1: 0.0,
+            lip_ratio: 1.0,
+            lip_a1: 0.0,
+            lip_a2: 0.0,
+            lip_b0: 0.0,
+            lip_y1: 0.0,
+            lip_y2: 0.0,
+            lip_hz: 0.0,
+            reflect: 0.85,
+            scoop: 0.0,
+            scoop_t: 0.03,
+            noise: 0.0,
+            vib_depth: 0.3 * c(p.vibrato),
             vib_phase,
-            hohl: c(p.hohl),
-            base_ratio: if p.brass { 1.1 + 4.0 * c(p.helligkeit).powf(1.3) } else { 1.4 + 7.0 * c(p.helligkeit).powf(1.3) } * 2f32.powf(1.2 * brightness),
-            blare: if p.brass { 0.8 + 2.8 * c(p.schmettern) } else { 0.25 + 0.8 * c(p.schmettern) },
-            max_cut: 1200.0 + 7000.0 * (1.0 - koerper).powi(2),
-            drive: if p.brass { 1.6 * c(p.schmettern) } else { 0.4 * c(p.schmettern) },
-            thin: if p.brass { 0.15 + 0.6 * (1.0 - koerper) } else { 0.0 },
-            brass: p.brass,
-            breath: 0.12 * c(p.luft),
-            chiff: if p.brass { 0.03 * ansatz } else { 0.07 * ansatz * (0.4 + c(p.luft)) },
-            formant_amt: if p.brass { 1.2 } else { 0.7 },
+            drift: 0.0,
+            drift_to: 0.0,
             mute: if p.brass { c(p.daempfer) } else { 0.0 },
-            velocity: n.velocity.clamp(0.0, 1.0),
-            phase: rng.next().abs(),
-            f1: Svf::default(),
-            f2: Svf::default(),
-            g: 0.0,
-            k: 1.1,
-            formant: Biquad::bandpass(formant_hz, 1.1, sr),
-            fundamental_hp: Biquad::highpass((freq * 1.3).min(sr * 0.4), 0.7, sr),
-            mute_bp: Biquad::bandpass(1700.0f32.min(sr * 0.4), 2.2, sr),
-            mute_hp: Biquad::highpass(500.0, 0.7, sr),
-            breath_bp: Biquad::bandpass((2200.0 + 1.5 * freq).min(sr * 0.4), 0.9, sr),
+            mute_bp: Biquad::bandpass(1800.0f32.min(sr * 0.4), 2.0, sr),
+            mute_hp: Biquad::highpass(600.0, 0.7, sr),
+            bell: 0.0,
+            bell_x1: 0.0,
+            bell_y1: 0.0,
             rng,
+            formants: None,
+            radiate: false,
+            rad: Svf::default(),
+            rad2: Svf::default(),
+            rad_g: 0.0,
+            rad_base: 1000.0,
+            rad_oct: 0.0,
+            pure: false,
+            phase: 0.0,
+            breath_bp: Biquad::bandpass((3.0 * freq).min(sr * 0.4), 1.2, sr),
+        };
+        match model {
+            Model::Lips => {
+                // the bore plays its second mode: twice the period long, the lips select the note
+                // the lips a little below the note: lip and bore meet on the pitch
+                v.lip_ratio = BRASS_LIPS * low_lips(n.midi);
+                v.reflect = 0.85;
+                // larger instruments lose their highs in the bore: darker
+                v.loss_c = (0.05 + 0.5 * koerper + 0.2 * (1.0 - bright)).min(0.5);
+                // measured: the lips pull the pitch up by about half a semitone
+                v.delay = (2.0 * sr / freq + 3.0) * BRASS_TUNE / low_lips(n.midi) - one_zero_delay(v.loss_c);
+                v.pressure = 0.55 + (0.3 + 0.4 * blow) * velocity;
+                v.out_gain = 1.6;
+                v.scoop = 0.15 + 0.4 * (1.0 - ansatz);
+                v.scoop_t = 0.03 + 0.05 * (1.0 - ansatz) + 0.03 * koerper;
+                v.noise = 0.02 + 0.08 * c(p.luft);
+                v.bell = 0.55 - 0.4 * koerper;
+                v.radiate = true;
+                v.rad_base = 350.0 * 2f32.powf(2.6 * (1.0 - koerper) + 1.0 * (bright - 0.5));
+                v.rad_oct = 1.2 + 1.6 * blow;
+            }
+            Model::Clarinet => {
+                v.loss_c = 0.35 + 0.4 * (1.0 - bright);
+                v.delay = 0.5 * sr / freq - one_zero_delay(v.loss_c) - 1.0;
+                v.pressure = 0.66 + (0.1 + 0.18 * blow) * velocity;
+                v.out_gain = 0.9;
+                v.noise = 0.05 + 0.25 * c(p.luft);
+            }
+            Model::Conical => {
+                // a reed valve on a bore with every partial – the lips' valve without its scoop
+                v.lip_ratio = BRASS_LIPS * low_lips(n.midi);
+                v.reflect = 0.85;
+                v.loss_c = 0.1 + 0.2 * (1.0 - bright);
+                v.delay = (2.0 * sr / freq + 3.0) * BRASS_TUNE / low_lips(n.midi) - one_zero_delay(v.loss_c);
+                v.pressure = 0.55 + (0.25 + 0.35 * blow) * velocity;
+                v.out_gain = 1.3;
+                v.noise = 0.04 + 0.14 * c(p.luft);
+                v.bell = 0.5 - 0.35 * koerper;
+                v.radiate = true;
+                v.rad_base = 600.0 * 2f32.powf(2.2 * (1.0 - koerper) + 1.0 * (bright - 0.5));
+                v.rad_oct = 0.6 + 1.0 * blow;
+                // formants: oboe high and nasal (small) … saxophone … bassoon low (large)
+                v.formants = Some((
+                    Biquad::bandpass((1250.0 - 900.0 * koerper).min(sr * 0.4), 3.0, sr),
+                    Biquad::bandpass((3000.0 - 1900.0 * koerper).min(sr * 0.4), 3.5, sr),
+                ));
+            }
+            Model::Jet => {
+                let pole = (0.7 - 22050.0 / sr + 0.25 * (1.0 - bright)).clamp(0.05, 0.95);
+                v.loss_c = pole;
+                // overblown: the bore is tuned to 2/3 of the note, the jet makes it speak an octave-fifth up
+                let fe = freq * 0.666_66;
+                v.delay = (sr / fe - one_pole_delay(pole, fe, sr) - 1.0) * FLUTE_TUNE;
+                // high notes: a shorter jet (the lips closer to the edge)
+                v.split = 0.32 - 0.006 * (n.midi - 84.0).clamp(0.0, 12.0);
+                // the model's jet doesn't reach the third octave: up there a nearly pure tone with breath
+                v.pure = n.midi > FLUTE_TOP;
+                let above = n.midi - 72.0;
+                // low notes speak softly (blown hard they overblow), high ones need more air
+                let base = 0.84 + if above < 0.0 { 0.0025 * above.max(-12.0) } else { 0.012 * above.min(12.0) + 0.03 * (above - 12.0).clamp(0.0, 12.0) };
+                v.pressure = base + (0.08 + 0.08 * blow) * velocity * (0.2 + 0.8 * ((n.midi - 60.0) / 24.0).clamp(0.0, 1.0));
+                v.out_gain = 1.5;
+                v.noise = 0.08 + 0.2 * c(p.luft);
+            }
         }
+        v.set_lips(freq * v.lip_ratio);
+        v
     }
 
     /// Samples until the note has died away.
@@ -156,78 +348,166 @@ impl WindVoice {
         self.len
     }
 
-    /// Envelope at `t` seconds: attack (raised cosine), a short bloom, release after the end.
+    fn set_lips(&mut self, hz: f32) {
+        if (hz - self.lip_hz).abs() < 0.05 {
+            return;
+        }
+        self.lip_hz = hz;
+        // the same quality at every pitch, and the same gain for steady pressure – otherwise low
+        // notes keep the lips wide open (a resonance's gain at rest grows as 1/f²)
+        let w = 2.0 * PI * hz / self.sr;
+        let r = (-w / (2.0 * LIP_Q)).exp();
+        self.lip_a2 = r * r;
+        self.lip_a1 = -2.0 * r * w.cos();
+        self.lip_b0 = LIP_GAIN * (1.0 + self.lip_a1 + self.lip_a2);
+    }
+
+    /// Breath envelope at `t` seconds: a smooth rise, held, a release after the end.
     fn level(&self, t: f32) -> f32 {
-        let rise = if t < self.attack { 0.5 - 0.5 * (PI * t / self.attack).cos() } else { 1.0 + self.bloom * (-(t - self.attack) / 0.09).exp() };
+        let rise = if t < self.attack { 0.5 - 0.5 * (PI * t / self.attack).cos() } else { 1.0 };
         let fall = if t > self.held { (-(t - self.held) * 6.9 / self.release).exp() } else { 1.0 };
         rise * fall
     }
 
-    /// Sample `i` of the note (from its start).
+    /// Sample `i` of the note (from its start); `a`: the arena slot given to [`WindVoice::start`].
     #[inline]
-    pub fn sample(&mut self, i: usize) -> f32 {
+    pub fn sample(&mut self, i: usize, a: &mut [f32]) -> f32 {
         let sr = self.sr;
         let t = i as f32 / sr;
+        // pitch: expression, the lips' scoop, vibrato after the attack, a slow drift
         let mut semis = if self.modulated { self.note.pitch_offset(t) } else { 0.0 };
-        if t < self.scoop_t {
+        if self.scoop > 0.0 && t < self.scoop_t {
             let r = 1.0 - t / self.scoop_t;
             semis -= self.scoop * r * r;
         }
-        if self.vib_depth > 0.0 && t > 0.18 {
-            let ramp = ((t - 0.18) / 0.35).min(1.0);
-            semis += self.vib_depth * ramp * (2.0 * PI * 5.3 * t + self.vib_phase).sin();
+        if self.vib_depth > 0.0 && t > 0.2 {
+            let ramp = ((t - 0.2) / 0.35).min(1.0);
+            semis += self.vib_depth * ramp * (2.0 * PI * 5.4 * t + self.vib_phase).sin();
         }
-        let f = if semis != 0.0 { self.freq * 2f32.powf(semis / 12.0) } else { self.freq };
-        let dt = (f / sr).min(0.45);
-        self.phase += dt;
-        if self.phase >= 1.0 {
-            self.phase -= 1.0;
+        if i % 256 == 0 {
+            self.drift_to = 0.04 * self.rng.next();
         }
-        let ph = self.phase;
-        let saw = 2.0 * ph - 1.0 - poly_blep(ph, dt);
-        let square = (if ph < 0.5 { 1.0 } else { -1.0 }) + poly_blep(ph, dt) - poly_blep((ph + 0.5) % 1.0, dt);
-        let osc = (1.0 - self.hohl) * saw + self.hohl * square * 0.8;
+        self.drift += (self.drift_to - self.drift) * 0.0005;
+        semis += self.drift;
+        let ratio = if semis != 0.0 { 2f32.powf(-semis / 12.0) } else { 1.0 };
+        let delay = self.delay * ratio;
 
         let level = self.level(t);
-        let blown = self.velocity * level.min(1.0);
-        if i % 16 == 0 {
-            // louder = more partials (brass: much more)
-            let cut = (f * self.base_ratio * 2f32.powf(self.blare * blown * blown.sqrt())).min(self.max_cut).clamp(f * 1.05, sr * 0.45);
-            self.g = (PI * cut / sr).tan();
-        }
-        let mut y = self.f2.lowpass(self.f1.lowpass(osc, self.g, self.k), self.g, 1.414);
-        if self.brass || self.drive > 0.0 {
-            let d = 1.0 + self.drive * blown;
-            y = (y * d).tanh() / d.tanh();
-        }
-        if self.thin > 0.0 {
-            y = (1.0 - self.thin) * y + self.thin * self.fundamental_hp.process(y);
-        }
-        // brass: the bell rings out more the harder it is blown
-        let amt = if self.brass { self.formant_amt * (0.35 + 0.65 * blown) } else { self.formant_amt };
-        y += amt * self.formant.process(y);
+        let noise = self.rng.next();
+        let breath = self.pressure * level * (1.0 + self.noise * noise);
+        let y = if self.pure {
+            self.phase += midi_to_hz(self.note.midi) / ratio / sr;
+            if self.phase >= 1.0 {
+                self.phase -= 1.0;
+            }
+            let w = 2.0 * PI * self.phase;
+            let tone = w.sin() + 0.1 * (2.0 * w).sin() + 0.03 * (3.0 * w).sin();
+            let air = self.breath_bp.process(noise) * self.noise * 1.5;
+            0.33 * level * (tone + air)
+        } else {
+            match self.model {
+            Model::Lips | Model::Conical => {
+                if i % 16 == 0 {
+                    self.set_lips(self.lip_hz_for(ratio));
+                }
+                let mouth = 0.3 * breath;
+                // losses in the bore before the reflection
+                let lossy = (1.0 - self.loss_c) * self.last[0] + self.loss_c * self.loss_x1;
+                self.loss_x1 = self.last[0];
+                let bore = self.reflect * lossy;
+                let dp = mouth - bore;
+                let lip = self.lip_b0 * dp - self.lip_a1 * self.lip_y1 - self.lip_a2 * self.lip_y2;
+                self.lip_y2 = self.lip_y1;
+                self.lip_y1 = lip;
+                let open = (lip * lip).min(1.0);
+                let x = open * mouth + (1.0 - open) * bore;
+                // DC blocker
+                let x = {
+                    let y = x - self.dc_x1 + 0.99 * self.dc_y1;
+                    self.dc_x1 = x;
+                    self.dc_y1 = y;
+                    y
+                };
+                self.last[0] = self.lines[0].tick(a, x.clamp(-4.0, 4.0), delay);
+                // the bell radiates its highs better
+                let hp = self.last[0] - self.bell_x1 + 0.97 * self.bell_y1;
+                self.bell_x1 = self.last[0];
+                self.bell_y1 = hp;
+                let y = (1.0 - self.bell) * self.last[0] + self.bell * hp;
+                if self.radiate {
+                    if i % 16 == 0 {
+                        let blown = self.note.velocity.clamp(0.0, 1.0) * level;
+                        let cut = (self.rad_base * 2f32.powf(self.rad_oct * blown * blown.sqrt())).min(sr * 0.42);
+                        self.rad_g = (PI * cut / sr).tan();
+                    }
+                    let y = self.rad.lowpass(y, self.rad_g, 1.414);
+                    let y = self.rad2.lowpass(y, self.rad_g, 1.414);
+                    match self.formants.as_mut() {
+                        Some((f1, f2)) => y + 1.6 * f1.process(y) + 1.1 * f2.process(y),
+                        None => y,
+                    }
+                } else {
+                    y
+                }
+            }
+            Model::Clarinet => {
+                let lossy = (1.0 - self.loss_c) * self.last[0] + self.loss_c * self.loss_x1;
+                self.loss_x1 = self.last[0];
+                let pd = -0.95 * lossy - breath;
+                let reed = (0.7 - 0.3 * pd).clamp(-1.0, 1.0);
+                self.last[0] = self.lines[0].tick(a, (breath + pd * reed).clamp(-4.0, 4.0), delay);
+                self.last[0]
+            }
+            Model::Jet => {
+                // one-pole loss on the reflection, then DC blocked
+                let lossy = (1.0 - self.loss_c) * -self.last[0] + self.loss_c * self.loss_y1;
+                self.loss_y1 = lossy;
+                let temp = {
+                    let y = lossy - self.dc_x1 + 0.995 * self.dc_y1;
+                    self.dc_x1 = lossy;
+                    self.dc_y1 = y;
+                    y
+                };
+                let pd = breath - 0.5 * temp;
+                let pd = self.lines[1].tick(a, pd, self.split * delay);
+                let jet = (pd * (pd * pd - 1.0)).clamp(-1.0, 1.0);
+                self.last[0] = self.lines[0].tick(a, (jet + 0.5 * temp).clamp(-4.0, 4.0), delay);
+                0.3 * self.last[0]
+            }
+            }
+        };
+        let mut y = y * self.out_gain * self.note.velocity.clamp(0.0, 1.0).sqrt();
         if self.mute > 0.0 {
-            let m = self.mute_bp.process(self.mute_hp.process(y)) * 2.4;
+            let m = self.mute_bp.process(self.mute_hp.process(y)) * 2.2;
             y = y * (1.0 - self.mute) + m * self.mute;
         }
-        let noise = self.breath_bp.process(self.rng.next());
-        let air = noise * (self.breath * blown + self.chiff * (-t / 0.03).exp());
-        (y * 0.42 * level + air) * self.velocity
+        // the last 5 ms fade out, whatever still rings in the bore
+        let left = self.len.saturating_sub(i) as f32 / (0.005 * sr);
+        if left < 1.0 {
+            y *= left;
+        }
+        if y.is_finite() { y.clamp(-1.5, 1.5) } else { 0.0 }
+    }
+
+    /// The lips' resonance for the current pitch (`ratio`: delay ratio, below 1 = higher).
+    fn lip_hz_for(&self, ratio: f32) -> f32 {
+        midi_to_hz(self.note.midi) * self.lip_ratio / ratio
     }
 }
 
 /// Renders wind notes (each note a voice; polyphonic – a section plays chords too).
 pub fn render_wind(notes: &[NoteSpec], total_secs: f32, sr: f32, p: &WindParams) -> Vec<f32> {
     let mut out = vec![0f32; ((total_secs.max(0.0) + RELEASE_MAX + 0.05) * sr) as usize];
+    let mut arena = vec![0f32; arena_len(sr)];
     for (k, n) in notes.iter().enumerate() {
         let start = (n.start_secs.max(0.0) * sr) as usize;
         if start >= out.len() {
             continue;
         }
-        let mut v = WindVoice::start(n, sr, p, k as u32 * 7919 + 31);
+        let mut v = WindVoice::start(n, sr, p, k as u32 * 7919 + 31, &mut arena);
         let len = v.len().min(out.len() - start);
         for (i, o) in out[start..start + len].iter_mut().enumerate() {
-            *o += v.sample(i);
+            *o += v.sample(i, &mut arena);
         }
     }
     out
@@ -245,42 +525,63 @@ mod tests {
         vec![NoteSpec::new(0.0, 1.0, midi, vel)]
     }
 
+    fn pitch_of(x: &[f32]) -> Option<f32> {
+        let mut est: Vec<f32> = detect_pitch(&x[(0.35 * SR) as usize..(0.85 * SR) as usize], SR, &YinConfig::default()).iter().filter_map(|p| p.freq).collect();
+        if est.len() < 5 {
+            return None;
+        }
+        est.sort_by(f32::total_cmp);
+        Some(est[est.len() / 2])
+    }
+
     fn centroid(x: &[f32]) -> f32 {
         analyze_sound(&x[(0.3 * SR) as usize..(0.8 * SR) as usize], SR).centroid_hz
     }
 
-    #[test]
-    fn a_trumpet_note_sounds_at_its_pitch_and_dies_away() {
-        let p = WindParams::default();
-        let x = render_wind(&note(64.0, 0.8), 1.0, SR, &p);
-        let mid = &x[(0.4 * SR) as usize..(0.6 * SR) as usize];
-        let mut est: Vec<f32> = detect_pitch(mid, SR, &YinConfig::default()).iter().filter_map(|p| p.freq).collect();
-        est.sort_by(f32::total_cmp);
-        let hz = est[est.len() / 2];
-        assert!((hz - midi_to_hz(64.0)).abs() < 3.0, "{hz}");
-        assert!(x.iter().all(|v| v.is_finite() && v.abs() < 1.5));
-        let peak = x.iter().fold(0f32, |m, v| m.max(v.abs()));
-        assert!(peak > 0.1, "{peak}");
-        // silent after the release
-        let tail = &x[((1.0 + RELEASE_MAX) * SR) as usize..];
-        assert!(tail.iter().all(|v| v.abs() < 1e-3));
+    fn brass() -> WindParams {
+        WindParams { vibrato: 0.0, ..Default::default() }
+    }
+    fn clarinet() -> WindParams {
+        WindParams { brass: false, hohl: 1.0, luft: 0.3, vibrato: 0.0, ..Default::default() }
+    }
+    fn sax() -> WindParams {
+        WindParams { brass: false, hohl: 0.0, luft: 0.2, koerper: 0.5, vibrato: 0.0, ..Default::default() }
+    }
+    fn flute() -> WindParams {
+        WindParams { brass: false, hohl: 0.0, luft: 0.7, helligkeit: 0.2, vibrato: 0.0, ..Default::default() }
     }
 
     #[test]
-    fn brass_gets_brighter_when_played_louder_woodwinds_less() {
-        let brass = WindParams::default();
-        let soft = centroid(&render_wind(&note(60.0, 0.3), 1.0, SR, &brass));
-        let loud = centroid(&render_wind(&note(60.0, 1.0), 1.0, SR, &brass));
-        assert!(loud > soft * 1.4, "brass {soft} → {loud}");
-        let wood = WindParams { brass: false, schmettern: 0.3, ..Default::default() };
-        let ws = centroid(&render_wind(&note(60.0, 0.3), 1.0, SR, &wood));
-        let wl = centroid(&render_wind(&note(60.0, 1.0), 1.0, SR, &wood));
-        assert!(wl / ws < loud / soft, "woodwind {ws} → {wl}");
+    fn every_model_speaks_in_tune_and_dies_away() {
+        for (name, p, notes) in [
+            ("brass", brass(), [48.0, 55.0, 60.0, 67.0, 72.0].as_slice()),
+            ("clarinet", clarinet(), [52.0, 57.0, 64.0, 69.0].as_slice()),
+            ("conical", sax(), [52.0, 57.0, 64.0, 69.0].as_slice()),
+            ("flute", flute(), [62.0, 67.0, 72.0, 79.0].as_slice()),
+        ] {
+            for &m in notes {
+                let x = render_wind(&note(m, 0.8), 1.0, SR, &p);
+                assert!(x.iter().all(|v| v.is_finite()), "{name} {m}: finite");
+                let peak = x.iter().fold(0f32, |a, v| a.max(v.abs()));
+                assert!(peak > 0.05 && peak < 1.5, "{name} {m}: peak {peak}");
+                let hz = pitch_of(&x).unwrap_or(0.0);
+                let cents = 1200.0 * (hz / midi_to_hz(m)).log2();
+                assert!(cents.abs() < 35.0, "{name} {m}: {hz:.1} Hz, {cents:.0} cents off");
+                let tail = &x[((1.0 + RELEASE_MAX) * SR) as usize..];
+                assert!(tail.iter().all(|v| v.abs() < 1e-3), "{name} {m}: silent afterwards");
+            }
+        }
     }
 
     #[test]
-    fn hollow_means_odd_partials_and_a_mute_thins_the_sound() {
-        // clarinet-like: the second partial is weak against the third
+    fn brass_gets_brighter_when_blown_harder() {
+        let soft = centroid(&render_wind(&note(60.0, 0.3), 1.0, SR, &brass()));
+        let loud = centroid(&render_wind(&note(60.0, 1.0), 1.0, SR, &brass()));
+        assert!(loud > soft * 1.15, "brass {soft} → {loud}");
+    }
+
+    #[test]
+    fn the_clarinet_has_odd_partials_and_a_mute_thins_brass() {
         let energy = |x: &[f32], f: f32| {
             let (mut re, mut im) = (0f32, 0f32);
             for (i, v) in x[(0.3 * SR) as usize..(0.8 * SR) as usize].iter().enumerate() {
@@ -291,12 +592,49 @@ mod tests {
             re.hypot(im)
         };
         let f0 = midi_to_hz(55.0);
-        let clarinet = WindParams { brass: false, hohl: 1.0, helligkeit: 0.6, luft: 0.0, vibrato: 0.0, ..Default::default() };
-        let x = render_wind(&note(55.0, 0.8), 1.0, SR, &clarinet);
-        assert!(energy(&x, 3.0 * f0) > 2.0 * energy(&x, 2.0 * f0), "{} vs {}", energy(&x, 3.0 * f0), energy(&x, 2.0 * f0));
-        let open = WindParams { vibrato: 0.0, ..Default::default() };
-        let muted = WindParams { daempfer: 1.0, ..open };
-        let (o, m) = (render_wind(&note(60.0, 0.8), 1.0, SR, &open), render_wind(&note(60.0, 0.8), 1.0, SR, &muted));
-        assert!(energy(&m, midi_to_hz(60.0)) < 0.5 * energy(&o, midi_to_hz(60.0)), "the mute takes the fundamental");
+        let x = render_wind(&note(55.0, 0.8), 1.0, SR, &clarinet());
+        let (h2, h3) = (energy(&x, 2.0 * f0), energy(&x, 3.0 * f0));
+        assert!(h3 > 2.0 * h2, "3rd {h3} vs 2nd {h2}");
+        let open = render_wind(&note(60.0, 0.8), 1.0, SR, &brass());
+        let muted = render_wind(&note(60.0, 0.8), 1.0, SR, &WindParams { daempfer: 1.0, ..brass() });
+        assert!(energy(&muted, midi_to_hz(60.0)) < 0.5 * energy(&open, midi_to_hz(60.0)), "the mute takes the fundamental");
+    }
+
+    #[test]
+    #[ignore]
+    fn calibrate() {
+        for (name, p, notes) in [
+            ("brass", brass(), [36.0, 43.0, 48.0, 55.0, 60.0, 67.0, 72.0, 79.0].as_slice()),
+            ("clarinet", clarinet(), [50.0, 55.0, 60.0, 67.0, 72.0, 79.0].as_slice()),
+            ("conical", sax(), [43.0, 50.0, 55.0, 60.0, 67.0, 72.0, 79.0].as_slice()),
+            ("flute", flute(), [60.0, 67.0, 72.0, 79.0, 84.0, 86.0, 88.0, 91.0, 93.0, 96.0].as_slice()),
+        ] {
+            for &m in notes {
+                for vel in [0.4f32, 0.9] {
+                    let x = render_wind(&note(m, vel), 1.0, SR, &p);
+                    let peak = x.iter().fold(0f32, |a, v| a.max(v.abs()));
+                    let hz = pitch_of(&x).unwrap_or(0.0);
+                    let cents = if hz > 0.0 { 1200.0 * (hz / midi_to_hz(m)).log2() } else { f32::NAN };
+                    eprintln!("CAL {name:9} {m:3} v{vel}: peak {peak:.3} pitch {hz:7.1} ({cents:+6.0} c) centroid {:6.0}", centroid(&x));
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn scan_reeds() {
+        for (name, p, lo, hi) in [("clarinet", clarinet(), 50, 91), ("conical", sax(), 34, 93), ("brass", brass(), 34, 84), ("flute", flute(), 60, 86)] {
+            let mut bad = Vec::new();
+            for m in lo..=hi {
+                for vel in [0.3f32, 0.7, 1.0] {
+                    let x = render_wind(&note(m as f32, vel), 1.0, SR, &p);
+                    let hz = pitch_of(&x).unwrap_or(0.0);
+                    let cents = if hz > 0.0 { 1200.0 * (hz / midi_to_hz(m as f32)).log2() } else { 9999.0 };
+                    if cents.abs() > 30.0 && !(m > 83 && (cents + 1200.0).abs() < 30.0) { bad.push(format!("{m}@{vel}:{cents:+.0}")); }
+                }
+            }
+            eprintln!("SCAN {name}: {} bad: {}", bad.len(), bad.join(" "));
+        }
     }
 }

@@ -1295,18 +1295,26 @@ recording.
     `ausklang` seconds. The pulse follows the project tempo (`spb`). Presets in
     `VERLAUF_PRESETS`.
   * **Brass and woodwinds** (`klang_dsp::wind`, `Patch::Wind`; kinds `brass`, `woodwind`):
-    subtractive, built around what makes a tone blown. A PolyBLEP oscillator between saw
-    (conical bore) and square (`hohl`: cylindrical, the clarinet's odd partials) through a
-    24 dB low-pass that opens in octaves with the loudness (`schmettern`: brass much more than
-    woodwinds, plus a little saturation – the blare), capped by the size (`koerper`: large
-    instruments stay dark). Brass weakens its fundamental (a high-pass mix) and lets its bell
-    formant ring out more when blown harder; the lips start slightly flat and settle (`ansatz`),
-    woodwinds speak with a puff of air (chiff). Breath noise (`luft`), a vibrato that sets in
-    after the attack, and for brass a mute (`daempfer`: band-pass, thin and nasal). The
-    instruments are the Character field's starting points – trumpet, flugelhorn, trombone, horn,
-    tuba, big band; flute, clarinet (the hollow sound lives around its place), oboe, saxophone,
-    bassoon – and pick the General MIDI program in the MIDI export. One `WindVoice` serves the
-    live mixer and `render_wind` alike (tested equal).
+    physical models (digital waveguides) – a bore as a delay line with losses and a
+    reflection, driven by
+    - **lips** (brass): a resonance near the note (constant quality and constant gain for
+      steady pressure over the whole range – otherwise low notes keep the lips open) opens
+      the flow with the pressure difference; the bore plays its second mode,
+    - a **reed on a cylinder** (clarinet, `hohl` ≥ 0.5): odd partials,
+    - the same **valve** as the lips without their scoop (saxophone, oboe, bassoon) with
+      two formants of the instrument (`koerper`: oboe high and nasal … bassoon low),
+    - an **air jet** (flute, `luft` ≥ 0.45): jet delay and cubic jet; the pressure rises
+      with the pitch, the jet gets shorter up high; above D6 a nearly pure tone with breath.
+    What the bell radiates is a low-pass by size (trumpet bright … horn and tuba dark) that
+    opens with loudness (`schmettern`: the wave steepens, brassy when blown hard); breath
+    noise rides on the pressure, the pitch drifts slowly, vibrato after the attack, a mute
+    for brass. Tuning factors (`BRASS_TUNE`, `BRASS_LIPS`, `FLUTE_TUNE`) come from the
+    ignored tests `calibrate` and `scan_reeds` (every semitone, three dynamics); the ranges
+    play within a few cents, the extremes within about 40.
+    The delay lines come from the live mixer's arena slots (like the plucked strings) and
+    are cleared when a voice starts; one `WindVoice` serves the live mixer and
+    `render_wind` alike (tested equal). The instruments are the Character field's starting
+    points and pick the General MIDI program in the MIDI export.
 * The sound report (`sound::report`) measures the rendered sound
   (fundamental of the kick drum, snare shell, hi-hat brightness, bass pitch
   without sub) and returns a display + words for UI and agent.

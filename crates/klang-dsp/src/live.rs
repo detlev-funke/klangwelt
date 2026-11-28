@@ -72,7 +72,7 @@ impl Patch {
 
     /// Whether a voice needs delay lines (plucked strings) from an arena slot.
     pub fn uses_arena(&self) -> bool {
-        matches!(self, Patch::Pluck(_) | Patch::Harpsichord(_))
+        matches!(self, Patch::Pluck(_) | Patch::Harpsichord(_) | Patch::Wind(_))
     }
 
     /// Appends the patch as numbers (for the trip to the AudioWorklet).
@@ -487,7 +487,7 @@ impl Voice {
                 (d.n, Kind::Drum(d))
             }
             Patch::Wind(p) => {
-                let v = WindVoice::start(n, sr, p, plan.seed);
+                let v = WindVoice::start(n, sr, p, plan.seed, arena);
                 (v.len(), Kind::Wind(v))
             }
         };
@@ -568,7 +568,7 @@ impl Voice {
             }
             (Kind::Wind(v), _) => {
                 for (j, o) in out.iter_mut().enumerate() {
-                    *o = v.sample(i0 + j);
+                    *o = v.sample(i0 + j, arena);
                 }
             }
             _ => out.fill(0.0),

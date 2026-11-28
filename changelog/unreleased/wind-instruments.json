@@ -18,5 +18,5 @@
     "nl": "twee nieuwe instrumenten in het venster „Klank”, door Klangwelt zelf gemaakt: trompet, flügelhorn, trombone, hoorn, tuba en bigbandkoper; fluit, klarinet, hobo, saxofoon en fagot – als startpunten in het veld Karakter. Koper wordt helderder en stralender naarmate je harder speelt en heeft een demper; houtblazers gaan van luchtig tot rietachtig, met adem en vibrato.",
     "pl": "dwa nowe instrumenty w oknie „Brzmienie”, generowane przez sam Klangwelt: trąbka, flugelhorn, puzon, waltornia, tuba i blacha big bandu; flet, klarnet, obój, saksofon i fagot – jako punkty startowe w polu Charakter. Blacha jaśnieje i nabiera blasku, im głośniej grasz, i ma tłumik; drewno brzmi od przewiewnego po stroikowe, z oddechem i wibrato."
   },
-  "dev": "klang-dsp wind.rs (WindVoice, render_wind), Patch::Wind (wire kind 7), InstrumentKind::Brass/Woodwind with sound::spec, character mapping, report and GM programs."
+  "dev": "klang-dsp wind.rs: physical models (waveguides: lips, reed valve, clarinet reed, air jet) in arena delay lines; Patch::Wind (wire kind 7), InstrumentKind::Brass/Woodwind with sound::spec, character mapping, report and GM programs."
 }

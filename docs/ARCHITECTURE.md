@@ -1297,20 +1297,24 @@ recording.
   * **Brass and woodwinds** (`klang_dsp::wind`, `Patch::Wind`; kinds `brass`, `woodwind`):
     physical models (digital waveguides) – a bore as a delay line with losses and a
     reflection, driven by
-    - **lips** (brass): a resonance near the note (constant quality and constant gain for
-      steady pressure over the whole range – otherwise low notes keep the lips open) opens
+    - **lips** (brass): a resonance on the note (constant gain for steady pressure over the
+      whole range – otherwise low notes keep the lips open – and a low quality, `LIP_Q` 4:
+      a sharp one beats against the bore's mode, the pitch wobbles by some 30 cents) opens
       the flow with the pressure difference; the bore plays its second mode,
     - a **reed on a cylinder** (clarinet, `hohl` ≥ 0.5): odd partials,
     - the same **valve** as the lips without their scoop (saxophone, oboe, bassoon) with
       two formants of the instrument (`koerper`: oboe high and nasal … bassoon low),
     - an **air jet** (flute, `luft` ≥ 0.45): jet delay and cubic jet; the pressure rises
       with the pitch, the jet gets shorter up high; above D6 a nearly pure tone with breath.
-    What the bell radiates is a low-pass by size (trumpet bright … horn and tuba dark) that
+    What the bell radiates: a high-pass by size (a small bell radiates higher) and a
+    low-pass by size (trumpet bright … horn and tuba dark) that
     opens with loudness (`schmettern`: the wave steepens, brassy when blown hard); breath
-    noise rides on the pressure, the pitch drifts slowly, vibrato after the attack, a mute
-    for brass. Tuning factors (`BRASS_TUNE`, `BRASS_LIPS`, `FLUTE_TUNE`) come from the
-    ignored tests `calibrate` and `scan_reeds` (every semitone, three dynamics); the ranges
-    play within a few cents, the extremes within about 40.
+    noise rides on the pressure, the pitch drifts slowly, vibrato after the attack (a little
+    by default, brass less than woodwinds), a mute for brass. The valve speaks above the
+    bore's mode, more so the lower the note: `valve_tune` lengthens the bore by a parabola
+    in cents, `FLUTE_TUNE` tunes the jet – both measured with the ignored tests `calibrate`,
+    `scan_reeds` (every semitone, three dynamics) and `wobble` (pitch steadiness); the
+    ranges play within about 10 cents.
     The delay lines come from the live mixer's arena slots (like the plucked strings) and
     are cleared when a voice starts; one `WindVoice` serves the live mixer and
     `render_wind` alike (tested equal). The instruments are the Character field's starting

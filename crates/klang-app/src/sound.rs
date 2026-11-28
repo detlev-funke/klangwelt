@@ -328,7 +328,7 @@ pub fn charakter_params(kind: InstrumentKind, x: f32, y: f32) -> Vec<(&'static s
             ("schmettern", c01(0.15 + 0.85 * y)),
             ("helligkeit", c01(0.35 - 0.2 * x + 0.5 * y)),
             ("ansatz", c01(0.35 + 0.5 * y - 0.2 * x)),
-            ("vibrato", c01(0.12 + 0.18 * (1.0 - y))),
+            ("vibrato", c01(0.04 + 0.1 * (1.0 - y))),
             ("hohl", c01(0.05 + 0.15 * x * (1.0 - y))),
             ("luft", c01(0.04 + 0.1 * (1.0 - y))),
         ],
@@ -342,7 +342,7 @@ pub fn charakter_params(kind: InstrumentKind, x: f32, y: f32) -> Vec<(&'static s
                 ("helligkeit", c01(0.15 + 0.6 * y - 0.15 * x)),
                 ("schmettern", c01(0.1 + 0.5 * y)),
                 ("ansatz", c01(0.4 + 0.4 * y)),
-                ("vibrato", c01(0.35 - 0.2 * x)),
+                ("vibrato", c01(0.26 - 0.16 * x)),
             ]
         }
     }
@@ -635,7 +635,7 @@ fn base_spec(kind: InstrumentKind) -> InstrumentSpec {
                 } else {
                     tk!("How fast the note speaks – with a puff of air at the start")
                 }),
-                p("vibrato", tk!("Vibrato"), tid!("Ansprache"), 0.2, tk!("none"), tk!("wide"), tk!("Vibrato that sets in after the attack")),
+                p("vibrato", tk!("Vibrato"), tid!("Ansprache"), 0.1, tk!("none"), tk!("wide"), tk!("Vibrato that sets in after the attack")),
             ];
             if brass {
                 params.push(p("daempfer", tk!("Brass mute"), tid!("Ansprache"), 0.0, tk!("open bell"), tk!("muted"), tk!("A mute in the bell: thin and nasal, like a muted trumpet")));
@@ -1652,7 +1652,8 @@ mod tests {
             analyze_sound(&x[(0.3 * SR) as usize..(0.8 * SR) as usize], SR).centroid_hz
         };
         // the same note: a trumpet is brighter than a tuba, an oboe brighter than a flute
-        assert!(centroid(&preset(InstrumentKind::Brass, "Trompete"), 55.0) > 1.3 * centroid(&preset(InstrumentKind::Brass, "Tuba"), 55.0));
+        let (tp, tu) = (centroid(&preset(InstrumentKind::Brass, "Trompete"), 55.0), centroid(&preset(InstrumentKind::Brass, "Tuba"), 55.0));
+        assert!(tp > 1.3 * tu, "trumpet {tp} Hz, tuba {tu} Hz");
         assert!(centroid(&preset(InstrumentKind::Woodwind, "Oboe"), 67.0) > 1.3 * centroid(&preset(InstrumentKind::Woodwind, "Flöte"), 67.0));
         // the clarinet is hollow, the mute only exists for brass
         assert!(wind_params(Some(&preset(InstrumentKind::Woodwind, "Klarinette"))).hohl > 0.9);

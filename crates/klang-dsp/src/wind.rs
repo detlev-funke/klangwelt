@@ -52,7 +52,7 @@ pub struct WindParams {
 
 impl Default for WindParams {
     fn default() -> Self {
-        Self { brass: true, helligkeit: 0.45, schmettern: 0.55, hohl: 0.1, luft: 0.12, ansatz: 0.55, vibrato: 0.2, koerper: 0.25, daempfer: 0.0 }
+        Self { brass: true, helligkeit: 0.45, schmettern: 0.55, hohl: 0.1, luft: 0.12, ansatz: 0.55, vibrato: 0.1, koerper: 0.25, daempfer: 0.0 }
     }
 }
 
@@ -60,11 +60,9 @@ impl Default for WindParams {
 pub const RELEASE_MAX: f32 = 0.25;
 
 /// The lips' resonance: quality and gain for steady pressure.
-const LIP_Q: f32 = 20.0;
+const LIP_Q: f32 = 4.0;
 const LIP_GAIN: f32 = 2.8;
-/// Bore length factors that put the models on pitch (measured with `calibrate`).
-const BRASS_TUNE: f32 = 1.0293;
-const BRASS_LIPS: f32 = 0.972;
+/// Bore length factor that puts the flute on pitch (measured with `calibrate`).
 const FLUTE_TUNE: f32 = 1.0128;
 /// Highest note the flute's jet model plays (D6); above it a nearly pure tone.
 const FLUTE_TOP: f32 = 86.5;
@@ -118,9 +116,11 @@ impl Line {
     }
 }
 
-/// Below G2 the lips pull the pitch up more and more: lips and bore a little lower there.
-fn low_lips(midi: f32) -> f32 {
-    2f32.powf(-0.5 * ((43.0 - midi) / 7.0).clamp(0.0, 1.5) / 12.0)
+/// Bore length factor that puts the valve (lips, reed) on pitch: it speaks above the bore's
+/// mode, more so the lower the note (measured with `calibrate`: cents as a parabola).
+fn valve_tune(midi: f32) -> f32 {
+    let d = midi - 60.0;
+    2f32.powf((190.0 - 3.34 * d + 0.0345 * d * d) / 1200.0)
 }
 
 /// Phase delay (samples) of the loss filter y = (1 − c)·x + c·x₋₁ at low frequencies.
@@ -182,6 +182,8 @@ pub struct WindVoice {
     /// bell: brass radiates its highs better than its lows (first-order high-pass mix)
     bell: f32,
     bell_x1: f32,
+    /// pole of the bell's high-pass (the smaller the bell, the higher it radiates)
+    bell_pole: f32,
     bell_y1: f32,
     rng: Rng,
     /// brass: what the bell radiates – small and bright (trumpet) … wide and dark (horn, tuba);
@@ -262,6 +264,7 @@ impl WindVoice {
             mute_hp: Biquad::highpass(600.0, 0.7, sr),
             bell: 0.0,
             bell_x1: 0.0,
+            bell_pole: 0.97,
             bell_y1: 0.0,
             rng,
             formants: None,
@@ -278,21 +281,20 @@ impl WindVoice {
         match model {
             Model::Lips => {
                 // the bore plays its second mode: twice the period long, the lips select the note
-                // the lips a little below the note: lip and bore meet on the pitch
-                v.lip_ratio = BRASS_LIPS * low_lips(n.midi);
                 v.reflect = 0.85;
                 // larger instruments lose their highs in the bore: darker
                 v.loss_c = (0.05 + 0.5 * koerper + 0.2 * (1.0 - bright)).min(0.5);
-                // measured: the lips pull the pitch up by about half a semitone
-                v.delay = (2.0 * sr / freq + 3.0) * BRASS_TUNE / low_lips(n.midi) - one_zero_delay(v.loss_c);
+                // the lips pull the pitch up: a longer bore
+                v.delay = (2.0 * sr / freq + 3.0) * valve_tune(n.midi) - one_zero_delay(v.loss_c);
                 v.pressure = 0.55 + (0.3 + 0.4 * blow) * velocity;
-                v.out_gain = 1.6;
+                v.out_gain = 2.6;
                 v.scoop = 0.15 + 0.4 * (1.0 - ansatz);
                 v.scoop_t = 0.03 + 0.05 * (1.0 - ansatz) + 0.03 * koerper;
                 v.noise = 0.02 + 0.08 * c(p.luft);
-                v.bell = 0.55 - 0.4 * koerper;
+                v.bell = 0.9 - 0.6 * koerper;
+                v.bell_pole = (-2.0 * PI * (300.0 + 800.0 * (1.0 - koerper)) / sr).exp();
                 v.radiate = true;
-                v.rad_base = 350.0 * 2f32.powf(2.6 * (1.0 - koerper) + 1.0 * (bright - 0.5));
+                v.rad_base = 430.0 * 2f32.powf(2.4 * (1.0 - koerper) + 1.0 * (bright - 0.5));
                 v.rad_oct = 1.2 + 1.6 * blow;
             }
             Model::Clarinet => {
@@ -304,10 +306,9 @@ impl WindVoice {
             }
             Model::Conical => {
                 // a reed valve on a bore with every partial – the lips' valve without its scoop
-                v.lip_ratio = BRASS_LIPS * low_lips(n.midi);
                 v.reflect = 0.85;
                 v.loss_c = 0.1 + 0.2 * (1.0 - bright);
-                v.delay = (2.0 * sr / freq + 3.0) * BRASS_TUNE / low_lips(n.midi) - one_zero_delay(v.loss_c);
+                v.delay = (2.0 * sr / freq + 3.0) * valve_tune(n.midi) - one_zero_delay(v.loss_c);
                 v.pressure = 0.55 + (0.25 + 0.35 * blow) * velocity;
                 v.out_gain = 1.3;
                 v.noise = 0.04 + 0.14 * c(p.luft);
@@ -430,7 +431,7 @@ impl WindVoice {
                 };
                 self.last[0] = self.lines[0].tick(a, x.clamp(-4.0, 4.0), delay);
                 // the bell radiates its highs better
-                let hp = self.last[0] - self.bell_x1 + 0.97 * self.bell_y1;
+                let hp = self.last[0] - self.bell_x1 + self.bell_pole * self.bell_y1;
                 self.bell_x1 = self.last[0];
                 self.bell_y1 = hp;
                 let y = (1.0 - self.bell) * self.last[0] + self.bell * hp;
@@ -635,6 +636,25 @@ mod tests {
                 }
             }
             eprintln!("SCAN {name}: {} bad: {}", bad.len(), bad.join(" "));
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn wobble() {
+        let long = |m: f32| vec![NoteSpec::new(0.0, 2.5, m, 0.8)];
+        for (name, base) in [("brass", brass()), ("clarinet", clarinet()), ("conical", sax()), ("flute", flute())] {
+            for vib in [0.0f32, 0.25] {
+                let p = WindParams { vibrato: vib, ..base };
+                let m = if name == "flute" { 72.0 } else { 60.0 };
+                let x = render_wind(&long(m), 2.5, SR, &p);
+                let frames = detect_pitch(&x[(0.5 * SR) as usize..(2.3 * SR) as usize], SR, &YinConfig::default());
+                let c: Vec<f32> = frames.iter().filter_map(|f| f.freq).map(|hz| 1200.0 * (hz / midi_to_hz(m)).log2()).collect();
+                let (lo, hi) = c.iter().fold((f32::MAX, f32::MIN), |(a, b), &v| (a.min(v), b.max(v)));
+                let rms: Vec<f32> = frames.iter().map(|f| f.rms).collect();
+                let (rlo, rhi) = rms.iter().fold((f32::MAX, f32::MIN), |(a, b), &v| (a.min(v), b.max(v)));
+                eprintln!("WOB {name:9} vib {vib}: pitch {lo:+6.1} … {hi:+6.1} cents, level {rlo:.3} … {rhi:.3}");
+            }
         }
     }
 }

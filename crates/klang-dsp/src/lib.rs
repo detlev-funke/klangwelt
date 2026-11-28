@@ -32,6 +32,8 @@ pub mod stretch;
 pub mod synth;
 pub mod tracker;
 pub mod trumpet;
+#[cfg(test)]
+mod trumpet_lab;
 pub mod util;
 pub mod wind;
 

@@ -1892,23 +1892,26 @@ mod tests {
             })),
         ];
         for (name, render) in &variants {
-            let (mut l, mut r, mut dry) = (Vec::new(), Vec::new(), Vec::new());
+            // all phrases in one piece through the engine: the room rings on from one into the next
+            let (mut dry, mut wide) = (Vec::new(), Vec::new());
             for (phrase, notes, secs) in trumpet_phrases() {
                 let (mid, side) = render(&notes, secs);
                 let rms = (mid.iter().map(|v| v * v).sum::<f32>() / mid.len() as f32).sqrt();
                 let peak = mid.iter().fold(0.0f32, |m, v| m.max(v.abs()));
-                eprintln!("CMP {name:<24} {phrase:<18} rms {:6.1} dB peak {peak:.2}  jumps {}", 20.0 * rms.log10(), hf_jumps(&mid));
+                eprintln!("CMP {name:<24} {phrase:<18} rms {:6.1} dB peak {peak:.2}  jumps {} | {}", 20.0 * rms.log10(), hf_jumps(&mid), kinks(&mid));
                 let n = ((secs + 0.6) * SR) as usize;
                 let fit = |mut v: Vec<f32>| {
                     v.resize(n, 0.0);
                     v
                 };
-                let (mid, side) = (fit(mid), side.map(fit));
-                dry.extend_from_slice(&mid);
-                let (a, b) = in_app(mid, side, send);
-                l.extend(a);
-                r.extend(b);
+                dry.extend(fit(mid));
+                wide.extend(fit(side.unwrap_or_default()));
             }
+            // the room dies away after the last note
+            dry.resize(dry.len() + (2.5 * SR) as usize, 0.0);
+            wide.resize(dry.len(), 0.0);
+            let (l, r) = in_app(dry.clone(), Some(wide), send);
+            eprintln!("CMP {name:<24} whole, as in the app: peak {:.2}  {}", l.iter().chain(&r).fold(0.0f32, |m, v| m.max(v.abs())), kinks(&l));
             diag_wav_stereo(&format!("{dir}/trompete-{name}.wav"), &l, &r);
             diag_wav(&format!("{dir}/trompete-{name}-trocken.wav"), &dry);
         }
@@ -1942,6 +1945,37 @@ mod tests {
         found.sort_by(|a, b| b.0.total_cmp(&a.0));
         found.truncate(3);
         found.iter().map(|(db, t, at)| format!("+{db:.0} to {at:.0} dB @{t:.3}")).collect::<Vec<_>>().join(", ")
+    }
+
+    /// Kinks in the waveform: the three milliseconds whose sharpest bend (second difference)
+    /// stands out most from the 25 ms around them, "×ratio @seconds" – a pulse train bends
+    /// alike in every period, a click bends once. And the two strongest moments below 120 Hz
+    /// (a trumpet has nothing there: what shows is a thump), dB below the loudest sample.
+    fn kinks(x: &[f32]) -> String {
+        let block = (0.001 * SR) as usize;
+        let d2: Vec<f32> = (2..x.len()).map(|n| (x[n] - 2.0 * x[n - 1] + x[n - 2]).abs()).collect();
+        let peak: Vec<f32> = d2.chunks(block).map(|c| c.iter().fold(0.0f32, |m, v| m.max(*v))).collect();
+        let mut found: Vec<(f32, f32)> = Vec::new();
+        for b in 0..peak.len() {
+            if peak[b] < 2e-4 {
+                continue;
+            }
+            let around = (b.saturating_sub(25)..b.saturating_sub(1)).chain(b + 2..(b + 26).min(peak.len())).map(|i| peak[i]).fold(1e-5f32, f32::max);
+            if peak[b] > 1.6 * around {
+                found.push((peak[b] / around, b as f32 * block as f32 / SR));
+            }
+        }
+        found.sort_by(|a, b| b.0.total_cmp(&a.0));
+        found.truncate(3);
+        let a = 1.0 - (-2.0 * std::f32::consts::PI * 120.0 / SR).exp();
+        let (mut l1, mut l2) = (0.0f32, 0.0f32);
+        let low: Vec<f32> = x.iter().map(|v| { l1 += a * (v - l1); l2 += a * (l1 - l2); l2 }).collect();
+        let top = x.iter().fold(1e-6f32, |m, v| m.max(v.abs()));
+        let slow = (0.005 * SR) as usize;
+        let mut thumps: Vec<(f32, f32)> = low.chunks(slow).enumerate().map(|(i, c)| (c.iter().fold(0.0f32, |m, v| m.max(v.abs())) / top, i as f32 * slow as f32 / SR)).collect();
+        thumps.sort_by(|a, b| b.0.total_cmp(&a.0));
+        thumps.truncate(2);
+        format!("kinks {} | low {}", found.iter().map(|(r, t)| format!("×{r:.1} @{t:.3}")).collect::<Vec<_>>().join(", "), thumps.iter().map(|(l, t)| format!("{:.0} dB @{t:.2}", 20.0 * l.max(1e-6).log10())).collect::<Vec<_>>().join(", "))
     }
 
     /// A 24-bit stereo WAV (for listening to diagnostics).

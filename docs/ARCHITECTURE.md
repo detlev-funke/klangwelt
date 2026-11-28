@@ -185,6 +185,11 @@ One canvas for ruler and tracks; gestures are a `Drag` state:
   does (dragging sets the length), and so does a double-click on an empty lane.
   Placed next to a clip, it goes into the nearest note clip on the track, with
   a start position relative to that clip's beginning, negative if need be.
+  Moved notes whose pointer leaves the track's visible lanes (above or below them,
+  under the ruler or the scrollbar, left or right of the canvas) would land where
+  nobody sees them: while outside they are drawn as deleted (red, dashed) with the
+  tip "Release: delete …" (also `data-drag-info`), and releasing there deletes them
+  in one undo step (`#outsideLanes`, `#deleteDraggedOut`). Back inside, they move as usual.
 
 **Note entry** (`ui/src/noteinput.ts`): `addNoteAt` adds one note at a project
 position – into the clip there, else into the nearest note clip (it grows like

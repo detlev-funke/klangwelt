@@ -1,0 +1,22 @@
+{
+  "type": "changed",
+  "title": {
+    "en": "Notes dragged out of their track are deleted",
+    "de": "Aus der Spur gezogene Noten werden gelöscht",
+    "fr": "Les notes sorties de leur piste sont supprimées",
+    "it": "Le note trascinate fuori dalla traccia vengono eliminate",
+    "es": "Las notas arrastradas fuera de su pista se eliminan",
+    "nl": "Noten die uit hun spoor worden gesleept, worden verwijderd",
+    "pl": "Nuty wyciągnięte ze ścieżki są usuwane"
+  },
+  "text": {
+    "en": "instead of landing somewhere in the track where you can't see them. While the pointer is outside the visible lanes, the notes show in red with \"Release: delete\"; back inside they move as usual, and Ctrl+Z brings deleted notes back.",
+    "de": "Statt irgendwo in der Spur zu landen, wo man sie nicht mehr sieht. Solange der Zeiger außerhalb der sichtbaren Tonreihen ist, erscheinen die Noten rot mit „Loslassen: löschen“; zurück in der Spur verschieben sie sich wie gewohnt, und Strg+Z holt gelöschte Noten zurück.",
+    "fr": "au lieu d’atterrir quelque part dans la piste où on ne les voit plus. Tant que le pointeur est hors des lignes visibles, les notes apparaissent en rouge avec « Relâcher : supprimer » ; de retour dans la piste, elles se déplacent normalement, et Ctrl+Z rétablit les notes supprimées.",
+    "it": "invece di finire da qualche parte nella traccia dove non si vedono più. Finché il puntatore è fuori dalle righe visibili, le note appaiono in rosso con «Rilascia: elimina»; tornate nella traccia si spostano come al solito, e Ctrl+Z ripristina le note eliminate.",
+    "es": "en lugar de acabar en algún lugar de la pista donde ya no se ven. Mientras el puntero está fuera de las líneas visibles, las notas aparecen en rojo con «Soltar: eliminar»; de vuelta en la pista se mueven como siempre, y Ctrl+Z recupera las notas eliminadas.",
+    "nl": "in plaats van ergens in het spoor te belanden waar je ze niet meer ziet. Zolang de aanwijzer buiten de zichtbare toonrijen is, worden de noten rood met „Loslaten: verwijderen”; terug in het spoor verschuiven ze zoals gewoonlijk, en Ctrl+Z haalt verwijderde noten terug.",
+    "pl": "zamiast lądować gdzieś w ścieżce, gdzie ich już nie widać. Dopóki wskaźnik jest poza widocznymi rzędami, nuty są czerwone z napisem „Puść: usuń”; po powrocie do ścieżki przesuwają się jak zwykle, a Ctrl+Z przywraca usunięte nuty."
+  },
+  "dev": "timeline.ts: Drag.out from #outsideLanes (visible lanes of the row, canvas width); #deleteDraggedOut commits one setClipNotes batch."
+}

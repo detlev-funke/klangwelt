@@ -3093,6 +3093,11 @@ const dict: Dict = {
 
   // horizontal scrollbar of the timeline (components/timeline.ts)
   "Scroll through the piece – drag the bar, click beside it to page": "Przewijanie utworu – przeciągnij pasek, kliknij obok, aby przeskoczyć o stronę",
+
+  // notes dragged out of their track are deleted (components/timeline.ts)
+  "{n} notes dragged out of the track – deleted": { one: "Nuta wyciągnięta ze ścieżki – usunięta", few: "{n} nuty wyciągnięte ze ścieżki – usunięte", many: "{n} nut wyciągniętych ze ścieżki – usunięte", other: "{n} nuty wyciągnięte ze ścieżki – usunięte" },
+  "Dragged out of the track: {n} notes deleted – Ctrl+Z brings them back": { one: "Wyciągnięta ze ścieżki: nuta usunięta – Ctrl+Z ją przywraca", few: "Wyciągnięte ze ścieżki: usunięto {n} nuty – Ctrl+Z je przywraca", many: "Wyciągnięte ze ścieżki: usunięto {n} nut – Ctrl+Z je przywraca", other: "Wyciągnięte ze ścieżki: usunięto {n} nuty – Ctrl+Z je przywraca" },
+  "Release: delete {n} notes": { one: "Puść: usuń nutę", few: "Puść: usuń {n} nuty", many: "Puść: usuń {n} nut", other: "Puść: usuń {n} nuty" },
 };
 
 export default dict;

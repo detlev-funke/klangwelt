@@ -1,5 +1,6 @@
 // Timeline in the browser version: the horizontal scrollbar below the tracks (drag the thumb,
-// click beside it to page, mouse wheel over it), notes dragged out of their track are deleted.
+// click beside it to page, mouse wheel over it); notes dragged out of their track's visible
+// lanes are deleted (one undo step) instead of landing where nobody sees them.
 import { before, after } from "node:test";
 import assert from "node:assert/strict";
 import { startWeb, makeTest, sleep } from "./harness.mjs";
@@ -116,6 +117,88 @@ test("scrollbar: dragging the thumb scrolls through the piece, a click beside it
   const w = await hbar();
   assert.ok(w.scrollX > 100, `wheel scrolled horizontally: ${w.scrollX}`);
   assert.equal(await app.eval(() => T.st.viewport.peek().scrollY), 0, "tracks did not scroll");
+});
+
+// ---------------------------------------------------------------- notes dragged out
+
+/** Screen geometry of the piano roll (window pixels). */
+async function geo(id = trackId) {
+  return app.eval(async (id) => {
+    const pr = await import("./pianoroll.js");
+    const p = T.st.snapshot.peek().project;
+    const i = p.tracks.findIndex((t) => t.id === id);
+    const g = pr.geoFor(p.tracks[i]);
+    const v = T.st.viewport.peek();
+    const c = document.querySelector("kw-timeline canvas").getBoundingClientRect();
+    const lanes = {};
+    for (let m = 0; m < 128; m++) if (pr.inView(g.view, m)) lanes[m] = pr.laneY(g, m);
+    const rowY = c.y + T.st.RULER_H + pr.rowTops(p.tracks)[i] - v.scrollY;
+    return { cx: c.x, cy: c.y, cw: c.width, rowY, lanesBottom: rowY + pr.NOTES_TOP + g.lanesH, laneH: g.laneH, lanes, ppb: v.pxPerBeat, scrollX: v.scrollX };
+  }, id);
+}
+const X = (g, beat) => g.cx + beat * g.ppb - g.scrollX;
+const Y = (g, pitch) => g.rowY + g.lanes[pitch] + g.laneH / 2;
+const notes = () => app.eval((id) => T.st.snapshot.peek().project.tracks.find((t) => t.id === id).clips[0].source.notes.map((n) => `${n.pitch}@${n.startBeats}`).sort(), trackId);
+const undoLabel = () => app.eval(() => T.st.snapshot.peek().undoLabel);
+
+/** Press on a point, move to another (stays pressed), report the drag info, then release. */
+async function dragOut([x0, y0], [x1, y1]) {
+  await mouse("mouseMoved", x0, y0);
+  await mouse("mousePressed", x0, y0);
+  for (let i = 1; i <= 10; i++) {
+    await mouse("mouseMoved", x0 + ((x1 - x0) * i) / 10, y0 + ((y1 - y0) * i) / 10, { buttons: 1 });
+    await sleep(16);
+  }
+  await sleep(120);
+  const info = await app.eval(() => document.querySelector("kw-timeline").dataset.dragInfo ?? "");
+  await mouse("mouseReleased", x1, y1, { buttons: 0 });
+  await sleep(300);
+  return info;
+}
+
+const TWO = [{ pitch: 60, startBeats: 0, lengthBeats: 1, velocity: 100 }, { pitch: 64, startBeats: 1, lengthBeats: 1, velocity: 100 }];
+
+test("notes dragged below their track are deleted – one undo step brings them back", async () => {
+  await setup({ notes: TWO });
+  const g = await geo();
+  const info = await dragOut([X(g, 5.4), Y(g, 64)], [X(g, 5.4), g.lanesBottom + 30]);
+  assert.equal(info, "Loslassen: Note löschen", "the tip says what releasing does");
+  assert.deepEqual(await notes(), ["60@0"]);
+  assert.equal(await undoLabel(), "Note aus der Spur gezogen – gelöscht");
+  assert.equal(await app.eval(() => document.querySelector("kw-timeline").dataset.dragInfo ?? ""), "", "tip gone after release");
+  await app.eval(() => T.backend.undo().then((s) => (T.st.snapshot.value = s)));
+  await sleep(200);
+  assert.deepEqual(await notes(), ["60@0", "64@1"]);
+});
+
+test("dragging out and back in moves the notes as usual; above the lanes or onto the track headers deletes", async () => {
+  await setup({ notes: TWO });
+  let g = await geo();
+  // out below and back to a visible lane: moved, not deleted
+  await mouse("mouseMoved", X(g, 5.4), Y(g, 64));
+  await mouse("mousePressed", X(g, 5.4), Y(g, 64));
+  for (const [x, y] of [[X(g, 5.4), g.lanesBottom + 40], [X(g, 5.4), Y(g, 66)]]) {
+    await mouse("mouseMoved", x, y, { buttons: 1 });
+    await sleep(60);
+  }
+  await mouse("mouseReleased", X(g, 5.4), Y(g, 66), { buttons: 0 });
+  await sleep(300);
+  assert.deepEqual(await notes(), ["60@0", "66@1"]);
+  // both selected, dragged above the track (into the ruler): both deleted
+  await app.eval(async (id) => {
+    const pr = await import("./pianoroll.js");
+    const c = T.st.snapshot.peek().project.tracks.find((t) => t.id === id).clips[0];
+    pr.noteSel.value = { trackId: id, clipId: c.id, keys: c.source.notes.map(pr.noteKey) };
+  }, trackId);
+  g = await geo();
+  assert.equal(await dragOut([X(g, 4.4), Y(g, 60)], [X(g, 4.4), g.cy + 10]), "Loslassen: 2 Noten löschen");
+  assert.deepEqual(await notes(), []);
+  assert.equal(await undoLabel(), "2 Noten aus der Spur gezogen – gelöscht");
+  // to the left onto the track headers: deleted
+  await setup({ notes: TWO });
+  g = await geo();
+  await dragOut([X(g, 4.4), Y(g, 60)], [g.cx - 60, Y(g, 60)]);
+  assert.deepEqual(await notes(), ["64@1"]);
 });
 
 test("no errors in the page", () => {

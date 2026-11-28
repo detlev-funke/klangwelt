@@ -29,7 +29,7 @@ import {
 } from "../pianoroll.js";
 import { plural, t } from "../i18n.js";
 import { effect } from "../signals.js";
-import { RULER_H, act, clipLengthBeats, counterpointMarks, rangeFocus, run, selection, snapshot, specFor, status, viewport } from "../store.js";
+import { RULER_H, act, clipLengthBeats, counterpointMarks, notify, rangeFocus, run, selection, snapshot, specFor, status, viewport } from "../store.js";
 import type { Clip, Command, Note, Project, Track, TrackGroup } from "../types.js";
 import { EXPRS, type ExprKey, exprKeysFor, exprLanes, exprValue, laneKeyFor, withExpr } from "../expression.js";
 import { addNoteAt, entry, entryGrid, entryStep, entryTrack, keyLabel, keyLabelsVersion, newNoteLength, noteValue, setEntryPosition, valueLabel } from "../noteinput.js";
@@ -148,6 +148,8 @@ type Drag =
       lastPitch: number;
       /** Lane height at the start of the gesture (for the y → semitones conversion). */
       laneH: number;
+      /** Moving: the pointer is outside the track's visible lanes – releasing deletes the notes. */
+      out?: boolean;
     }
   | {
       /** Expression track: drag/paint values, with Shift a line (crescendo). */
@@ -1048,6 +1050,15 @@ class KwTimeline extends HTMLElement {
     const grid = noteGrid(this.#ppb(), e.shiftKey);
     const dBeatsRaw = dx / this.#ppb();
     if (d.mode === "move") {
+      // dragged out of the track's visible lanes: the notes would land where nobody sees
+      // them – they are shown as deleted and go on release
+      d.out = this.#outsideLanes(d.trackId, e.offsetX, e.offsetY);
+      if (d.out) {
+        d.draft = d.orig;
+        this.#canvas.style.cursor = "no-drop";
+        this.#invalidate();
+        return;
+      }
       const dPitch = pitchDelta(d, dy); // direction follows the pitch axis setting
       let dBeats = snapTo(dBeatsRaw, grid);
       // also before the clip start (the clip then grows to the left), not before the project start
@@ -1104,7 +1115,9 @@ class KwTimeline extends HTMLElement {
     if (d?.kind === "clip" && d.moved && Math.abs(d.beats - d.origBeats) > 1e-9) {
       void run({ type: "setClip", trackId: d.trackId, clipId: d.clipId, patch: { startBeats: d.beats } });
     }
-    if (d?.kind === "notes" && (d.moved || d.created)) {
+    if (d?.kind === "notes" && d.mode === "move" && d.moved && d.out) {
+      this.#deleteDraggedOut(d.trackId, d.clipId, d.orig, d.active);
+    } else if (d?.kind === "notes" && (d.moved || d.created)) {
       this.#commitNotes(d.trackId, d.clipId, d.draft, d.active.map((i) => d.draft[i]!));
       if (d.mode === "resize") lastNoteLength = d.draft[d.grabbed]!.lengthBeats;
     }
@@ -1122,6 +1135,27 @@ class KwTimeline extends HTMLElement {
       else if (commands.length > 1) void run({ type: "batch", label, commands });
     }
     this.#invalidate();
+  }
+
+  /** Whether a point (canvas coordinates) lies outside the visible note lanes of a track. */
+  #outsideLanes(trackId: number, x: number, y: number): boolean {
+    const p = snapshot.peek()?.project;
+    const row = p ? this.#rows(p).find((r) => r.track.id === trackId) : undefined;
+    if (!row) return true;
+    const top = Math.max(RULER_H, row.y + NOTES_TOP);
+    const bottom = Math.min(this.#canvas.clientHeight - HBAR_H, row.y + NOTES_TOP + geoFor(row.track).lanesH);
+    return x < 0 || x > this.#width || y < top || y >= bottom;
+  }
+
+  /** Notes dragged out of their track: deleted, one undo step. */
+  #deleteDraggedOut(trackId: number, clipId: number, orig: Note[], active: number[]): void {
+    const gone = new Set(active);
+    const n = gone.size;
+    noteSel.value = null;
+    const label = plural(n, "Note dragged out of the track – deleted", "{n} notes dragged out of the track – deleted");
+    void run({ type: "batch", label, commands: [{ type: "setClipNotes", trackId, clipId, notes: orig.filter((_, i) => !gone.has(i)) }] }).then((ok) => {
+      if (ok) notify(plural(n, "Dragged out of the track: note deleted – Ctrl+Z brings it back", "Dragged out of the track: {n} notes deleted – Ctrl+Z brings them back"));
+    });
   }
 
   /**
@@ -1422,7 +1456,7 @@ class KwTimeline extends HTMLElement {
   /** What is currently being moved (notes or clip): range, new position, distance, grid. */
   #moving(p: Project): { start: number; end: number; at: number; shift: number; pitch: number; trackId: number; grid: number; x: number; y: number } | null {
     const d = this.#drag;
-    if (d?.kind === "notes" && d.mode === "move" && d.moved) {
+    if (d?.kind === "notes" && d.mode === "move" && d.moved && !d.out) {
       const clip = p.tracks.find((t) => t.id === d.trackId)?.clips.find((c) => c.id === d.clipId);
       if (!clip) return null;
       const now = d.active.map((i) => d.draft[i]!);
@@ -1610,6 +1644,10 @@ class KwTimeline extends HTMLElement {
       const pitch = mv.pitch ? ` · ${t("{delta} st", { delta: `${mv.pitch > 0 ? "+" : "−"}${Math.abs(mv.pitch)}` })}` : "";
       const label = `${t("Bar {bar}", { bar: formatBarBeat(mv.at, bpb) })}   ${fmtShift(mv.shift, bpb)}${pitch}`;
       this.#tip(ctx, mv.x, mv.y, label);
+      this.dataset.dragInfo = label;
+    } else if (dm?.kind === "notes" && dm.out) {
+      const label = plural(dm.active.length, "Release: delete the note", "Release: delete {n} notes");
+      this.#tip(ctx, Math.max(0, Math.min(w, dm.curX)), Math.max(RULER_H, Math.min(hh - HBAR_H - 6, dm.curY)), label, "rgba(255, 93, 108, 0.85)");
       this.dataset.dragInfo = label;
     } else if (this.dataset.dragInfo) {
       delete this.dataset.dragInfo;
@@ -2072,6 +2110,7 @@ class KwTimeline extends HTMLElement {
         const nx = x0 + n.startBeats * this.#ppb();
         const nw = Math.max(3, n.lengthBeats * this.#ppb() - 1);
         const isSel = activeDraft ? activeDraft.has(i) : selKeys.has(noteKey(n));
+        const doomed = isSel && d?.kind === "notes" && !!d.out;
         // Rhythm strip: note starts subtle
         ctx.fillStyle = rgba(track.color, 0.4);
         ctx.fillRect(Math.round(nx), rowY + RHYTHM_TOP + 4, 2, RHYTHM_H - 7);
@@ -2107,6 +2146,19 @@ class KwTimeline extends HTMLElement {
           ctx.moveTo(nx - 7, fy);
           ctx.quadraticCurveTo(nx + reach * 0.2, ny + LANE_H / 2, nx + reach, ny + LANE_H / 2);
           ctx.stroke();
+        }
+        if (doomed) {
+          // dragged out: will be deleted on release
+          ctx.fillStyle = "rgba(255, 93, 108, 0.22)";
+          ctx.strokeStyle = "rgba(255, 93, 108, 0.95)";
+          ctx.lineWidth = 1.2;
+          ctx.setLineDash([3, 2]);
+          ctx.beginPath();
+          ctx.roundRect(nx + 0.5, ny + 0.5, nw, nh, 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.setLineDash([]);
+          return;
         }
         // velocity = opacity
         ctx.fillStyle = rgba(track.color, 0.28 + 0.72 * (n.velocity / 127));

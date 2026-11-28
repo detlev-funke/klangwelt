@@ -1891,6 +1891,7 @@ mod tests {
                 (mid, side)
             })),
         ];
+        let mut kept: Vec<Vec<f32>> = Vec::new();
         for (name, render) in &variants {
             // all phrases in one piece through the engine: the room rings on from one into the next
             let (mut dry, mut wide) = (Vec::new(), Vec::new());
@@ -1898,12 +1899,16 @@ mod tests {
                 let (mid, side) = render(&notes, secs);
                 let rms = (mid.iter().map(|v| v * v).sum::<f32>() / mid.len() as f32).sqrt();
                 let peak = mid.iter().fold(0.0f32, |m, v| m.max(v.abs()));
-                eprintln!("CMP {name:<24} {phrase:<18} rms {:6.1} dB peak {peak:.2}  jumps {} | {}", 20.0 * rms.log10(), hf_jumps(&mid), kinks(&mid));
+                eprintln!("CMP {name:<24} {phrase:<18} rms {:6.1} dB peak {peak:.2}  jumps {} | {} | glitches {}", 20.0 * rms.log10(), hf_jumps(&mid), kinks(&mid), cycle_glitches(&mid, &notes));
                 let n = ((secs + 0.6) * SR) as usize;
                 let fit = |mut v: Vec<f32>| {
                     v.resize(n, 0.0);
                     v
                 };
+                if let (Ok(at), true) = (std::env::var("KLANG_DIAG_SAMPLES"), phrase == "fanfare ff") {
+                    let a = (at.parse::<f32>().unwrap_or(0.0) * SR) as usize;
+                    eprintln!("SAMPLES {name} {}", mid[a..a + 400].iter().map(|v| format!("{:.0}", v * 1000.0)).collect::<Vec<_>>().join(" "));
+                }
                 dry.extend(fit(mid));
                 wide.extend(fit(side.unwrap_or_default()));
             }
@@ -1911,9 +1916,47 @@ mod tests {
             dry.resize(dry.len() + (2.5 * SR) as usize, 0.0);
             wide.resize(dry.len(), 0.0);
             let (l, r) = in_app(dry.clone(), Some(wide), send);
-            eprintln!("CMP {name:<24} whole, as in the app: peak {:.2}  {}", l.iter().chain(&r).fold(0.0f32, |m, v| m.max(v.abs())), kinks(&l));
+            eprintln!("CMP {name:<24} whole, as in the app: peak {:.2}  left {}  right {}", l.iter().chain(&r).fold(0.0f32, |m, v| m.max(v.abs())), kinks(&l), kinks(&r));
+            // where the sum is above the engine's limiter knee (0.7): seconds, and the loudest sample there
+            let mut over: Vec<(usize, f32)> = Vec::new();
+            for (i, (a, b)) in l.iter().zip(&r).enumerate() {
+                let m = a.abs().max(b.abs());
+                if m > 0.7 {
+                    match over.last_mut() {
+                        Some(o) if o.0 == i / (SR as usize / 10) => o.1 = o.1.max(m),
+                        _ => over.push((i / (SR as usize / 10), m)),
+                    }
+                }
+            }
+            eprintln!("CMP {name:<24} above the limiter's knee: {}", over.iter().map(|(t, m)| format!("{:.1}s:{m:.2}", *t as f32 / 10.0)).collect::<Vec<_>>().join(" "));
+            // a closer look at a stretch of the whole (KLANG_DIAG_ZOOM=<from>,<to> in seconds):
+            // every 2 ms the peak, the highs above 5 kHz and the steepest step between two samples
+            if let Some((from, to)) = std::env::var("KLANG_DIAG_ZOOM").ok().and_then(|z| z.split_once(',').map(|(a, b)| (a.parse::<f32>().unwrap_or(0.0), b.parse::<f32>().unwrap_or(0.0)))) {
+                let a = (-2.0 * std::f32::consts::PI * 5000.0 / SR).exp();
+                let (mut x1, mut y1) = (0.0f32, 0.0f32);
+                let high: Vec<f32> = l.iter().map(|v| { let y = a * (y1 + v - x1); x1 = *v; y1 = y; y }).collect();
+                let block = (0.002 * SR) as usize;
+                let mut line = String::new();
+                for b in (from * SR) as usize / block..((to * SR) as usize / block).min(l.len() / block) {
+                    let s = &l[b * block..(b + 1) * block];
+                    let peak = s.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+                    let hf = (high[b * block..(b + 1) * block].iter().map(|v| v * v).sum::<f32>() / block as f32).sqrt();
+                    let step = s.windows(2).fold(0.0f32, |m, w| m.max((w[1] - w[0]).abs()));
+                    line += &format!("{:.3}:{:.0}/{:.0}/{:.0} ", b as f32 * block as f32 / SR, 20.0 * peak.max(1e-6).log10(), 20.0 * hf.max(1e-6).log10(), 20.0 * step.max(1e-6).log10());
+                }
+                eprintln!("ZOOM {name} (time:peak/highs/step dB) {line}");
+            }
             diag_wav_stereo(&format!("{dir}/trompete-{name}.wav"), &l, &r);
             diag_wav(&format!("{dir}/trompete-{name}-trocken.wav"), &dry);
+            kept.push(dry);
+        }
+        // what the track's chorus and warmth add to the new model (the difference of the two dry versions)
+        if kept.len() == 3 {
+            let diff: Vec<f32> = kept[1].iter().zip(&kept[2]).map(|(a, b)| a - b).collect();
+            let block = (0.005 * SR) as usize;
+            let mut steps: Vec<(f32, f32)> = diff.chunks(block).enumerate().map(|(i, c)| (c.windows(2).fold(0.0f32, |m, w| m.max((w[1] - w[0]).abs())), i as f32 * block as f32 / SR)).collect();
+            steps.sort_by(|a, b| b.0.total_cmp(&a.0));
+            eprintln!("DIFF chorus+warmth: steepest steps {}  {}", steps.iter().take(8).map(|(s, t)| format!("{:.0} dB @{t:.2}", 20.0 * s.max(1e-6).log10())).collect::<Vec<_>>().join(", "), kinks(&diff));
         }
     }
 
@@ -1949,7 +1992,7 @@ mod tests {
 
     /// Kinks in the waveform: the three milliseconds whose sharpest bend (second difference)
     /// stands out most from the 25 ms around them, "×ratio @seconds" – a pulse train bends
-    /// alike in every period, a click bends once. And the two strongest moments below 120 Hz
+    /// alike in every period, a click bends once. And the two strongest moments below 90 Hz
     /// (a trumpet has nothing there: what shows is a thump), dB below the loudest sample.
     fn kinks(x: &[f32]) -> String {
         let block = (0.001 * SR) as usize;
@@ -1967,15 +2010,115 @@ mod tests {
         }
         found.sort_by(|a, b| b.0.total_cmp(&a.0));
         found.truncate(3);
-        let a = 1.0 - (-2.0 * std::f32::consts::PI * 120.0 / SR).exp();
-        let (mut l1, mut l2) = (0.0f32, 0.0f32);
-        let low: Vec<f32> = x.iter().map(|v| { l1 += a * (v - l1); l2 += a * (l1 - l2); l2 }).collect();
+        let a = 1.0 - (-2.0 * std::f32::consts::PI * 90.0 / SR).exp();
+        let mut z = [0.0f32; 4];
+        let low: Vec<f32> = x.iter().map(|v| { let mut y = *v; for s in z.iter_mut() { *s += a * (y - *s); y = *s; } y }).collect();
         let top = x.iter().fold(1e-6f32, |m, v| m.max(v.abs()));
         let slow = (0.005 * SR) as usize;
         let mut thumps: Vec<(f32, f32)> = low.chunks(slow).enumerate().map(|(i, c)| (c.iter().fold(0.0f32, |m, v| m.max(v.abs())) / top, i as f32 * slow as f32 / SR)).collect();
         thumps.sort_by(|a, b| b.0.total_cmp(&a.0));
         thumps.truncate(2);
         format!("kinks {} | low {}", found.iter().map(|(r, t)| format!("×{r:.1} @{t:.3}")).collect::<Vec<_>>().join(", "), thumps.iter().map(|(l, t)| format!("{:.0} dB @{t:.2}", 20.0 * l.max(1e-6).log10())).collect::<Vec<_>>().join(", "))
+    }
+
+    /// Glitches inside held notes: what one period does not share with the period before
+    /// (each note at its own pitch, from 40 ms after its start to 30 ms before its end), in
+    /// 1 ms steps; the three moments that stand out most from the note's median, "×ratio
+    /// (dB below the note's peak) @seconds". Periods of a clean tone differ by a little noise only.
+    fn cycle_glitches(x: &[f32], notes: &[NoteSpec]) -> String {
+        let mut found: Vec<(f32, f32, f32)> = Vec::new();
+        for n in notes {
+            let period = SR / (440.0 * 2f32.powf((n.midi - 69.0) / 12.0));
+            let (a, e) = (((n.start_secs + 0.04) * SR) as usize, (((n.start_secs + n.dur_secs - 0.03) * SR) as usize).min(x.len()));
+            if e <= a + (0.03 * SR) as usize {
+                continue;
+            }
+            let (whole, frac) = (period as usize, period.fract());
+            let rest: Vec<f32> = (a..e).map(|i| x[i] - (x[i - whole] * (1.0 - frac) + x[i - whole - 1] * frac)).collect();
+            let block = (0.001 * SR) as usize;
+            let peaks: Vec<f32> = rest.chunks(block).map(|c| c.iter().fold(0.0f32, |m, v| m.max(v.abs()))).collect();
+            let mut sorted = peaks.clone();
+            sorted.sort_by(f32::total_cmp);
+            let median = sorted[sorted.len() / 2].max(1e-6);
+            let top = x[a..e].iter().fold(1e-6f32, |m, v| m.max(v.abs()));
+            for (b, p) in peaks.iter().enumerate() {
+                if *p > 2.5 * median {
+                    found.push((p / median, 20.0 * (p / top).log10(), (a + b * block) as f32 / SR));
+                }
+            }
+        }
+        found.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut out: Vec<(f32, f32, f32)> = Vec::new();
+        for f in found {
+            if out.iter().all(|o| (o.2 - f.2).abs() > 0.01) {
+                out.push(f);
+            }
+            if out.len() == 4 {
+                break;
+            }
+        }
+        out.iter().map(|(r, d, t)| format!("×{r:.1} ({d:.0} dB) @{t:.3}")).collect::<Vec<_>>().join(", ")
+    }
+
+    /// For the ear, to find where a click comes from: the loud fanfare seven times, each time
+    /// with one suspect switched off (6 seconds each, as in the app unless said otherwise):
+    /// 1 as it is · 2 without the engine (no room, no limiter) · 3 softer (velocity × 0.85) ·
+    /// 4 without the tube · 5 without grain, wander and air · 6 every note on its own (no
+    /// neighbours: no soft tonguing, no tongue stops) · 7 soft attacks.
+    /// KLANG_DIAG_WAV=<folder> cargo test --release -p klang-app trumpet_variants -- --ignored
+    #[test]
+    #[ignore]
+    fn trumpet_variants() {
+        let Ok(dir) = std::env::var("KLANG_DIAG_WAV") else { return };
+        let mut inst = default_instrument(InstrumentKind::Brass);
+        let (x, y) = field_preset(InstrumentKind::Brass, "charakter", "Trompete").unwrap();
+        apply_field(&mut inst, "charakter", x, y).unwrap();
+        let (send, shaping) = (reverb_send(Some(&inst)), shaping_of(Some(&inst)));
+        let (_, notes, secs) = trumpet_phrases().into_iter().find(|p| p.0 == "fanfare ff").unwrap();
+        let base = klang_dsp::trumpet::TrumpetParams::default();
+        let slot = (6.0 * SR) as usize;
+        let (mut l, mut r) = (Vec::new(), Vec::new());
+        for k in 1..=7 {
+            let p = match k {
+                4 => klang_dsp::trumpet::TrumpetParams { tube: 0.0, ..base },
+                5 => klang_dsp::trumpet::TrumpetParams { alive: 0.0, air: 0.0, ..base },
+                7 => klang_dsp::trumpet::TrumpetParams { crisp: 0.15, ..base },
+                _ => base,
+            };
+            let played: Vec<NoteSpec> = notes.iter().map(|n| NoteSpec { velocity: if k == 3 { n.velocity * 0.85 } else { n.velocity }, ..*n }).collect();
+            let mut mid = if k == 6 {
+                // every note rendered alone and summed: none knows of the others
+                let mut sum = vec![0.0f32; ((secs + 0.3) * SR) as usize];
+                for n in &played {
+                    let one = klang_dsp::trumpet::render(&[NoteSpec { start_secs: 0.0, ..*n }], n.dur_secs + 0.3, SR, &p);
+                    let at = (n.start_secs * SR) as usize;
+                    for (i, v) in one.iter().enumerate() {
+                        if at + i < sum.len() {
+                            sum[at + i] += v;
+                        }
+                    }
+                }
+                sum
+            } else {
+                klang_dsp::trumpet::render(&played, secs, SR, &p)
+            };
+            let side = klang_dsp::live::shape(&mut mid, &shaping, SR);
+            mid.resize(slot, 0.0);
+            let mut side = side.unwrap_or_default();
+            side.resize(slot, 0.0);
+            let (a, b) = if k == 2 {
+                (mid.iter().zip(&side).map(|(m, s)| m + s).collect::<Vec<f32>>(), mid.iter().zip(&side).map(|(m, s)| m - s).collect::<Vec<f32>>())
+            } else {
+                let clip = klang_engine::PlacedClip { start_frame: 0, data: mid.into(), side: Some(side.into()), gain_l: 1.0, gain_r: 1.0, send };
+                klang_engine::render_offline(klang_engine::Arrangement { clips: vec![clip], notes: Vec::new() }, SR as u32, slot as u64)
+            };
+            // the room of one variant must not ring into the next: fade the last 0.3 s
+            let fade = (0.3 * SR) as usize;
+            let tail = |v: Vec<f32>| -> Vec<f32> { let n = v.len(); v.into_iter().enumerate().map(|(i, s)| s * ((n - i) as f32 / fade as f32).min(1.0)).collect() };
+            l.extend(tail(a));
+            r.extend(tail(b));
+        }
+        diag_wav_stereo(&format!("{dir}/trompete-knackser-suche.wav"), &l, &r);
     }
 
     /// A 24-bit stereo WAV (for listening to diagnostics).

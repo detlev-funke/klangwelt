@@ -74,3 +74,35 @@ export function gridLabel(grid: number, beatUnit: number): string {
 export function gridOf(d: number, beatUnit: number): number {
   return beatUnit / d;
 }
+
+/** Geometry of the timeline's horizontal scrollbar (see `hScroll`). */
+export interface HScroll {
+  /** Beats the bar spans: the piece plus some room, at least up to the end of the view. */
+  totalBeats: number;
+  /** Largest scroll position the bar reaches (beats). */
+  maxBeats: number;
+  /** Thumb: left edge and width (pixels in the bar). */
+  thumbX: number;
+  thumbW: number;
+  /** Beats per pixel of thumb movement (0: the thumb fills the bar). */
+  beatsPerPx: number;
+}
+
+/**
+ * Horizontal scrollbar of the timeline: the bar stands for the piece (up to the end of its
+ * last clip, rounded up to bars) plus room after it (two bars or a quarter of the view), and
+ * always reaches the current view – so scrolling further to the right never jumps the thumb.
+ */
+export function hScroll(endBeats: number, beatsPerBar: number, scrollBeats: number, viewBeats: number, trackPx: number, minThumb = 24): HScroll {
+  const bpb = Math.max(1, beatsPerBar);
+  const view = Math.max(1e-9, viewBeats);
+  const at = Math.max(0, scrollBeats);
+  const content = Math.ceil(Math.max(0, endBeats) / bpb - 1e-9) * bpb + Math.max(2 * bpb, view * 0.25);
+  const totalBeats = Math.max(content, at + view);
+  const maxBeats = Math.max(0, totalBeats - view);
+  const px = Math.max(0, trackPx);
+  const thumbW = Math.min(px, Math.max(Math.min(minThumb, px), (px * view) / totalBeats));
+  const free = px - thumbW;
+  const thumbX = maxBeats > 0 ? (free * Math.min(at, maxBeats)) / maxBeats : 0;
+  return { totalBeats, maxBeats, thumbX, thumbW, beatsPerPx: free > 0 ? maxBeats / free : 0 };
+}

@@ -257,6 +257,12 @@ input[type="range"]::-moz-range-thumb { width: 12px; height: 12px; border: 0; bo
 
 kw-timeline { position: relative; overflow: hidden; background: var(--bg); cursor: default; }
 kw-timeline canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+/* Horizontal scrollbar of the timeline (HBAR_H in timeline.ts) */
+.tl-hscroll { position: absolute; left: 0; right: 0; bottom: 0; height: 12px; background: rgba(13, 15, 20, .88); border-top: 1px solid var(--line); touch-action: none; cursor: default; }
+.tl-hscroll[hidden] { display: none; }
+.tl-hscroll .thumb { position: absolute; top: 2px; bottom: 2px; left: 0; min-width: 12px; border-radius: 4px; background: var(--line-2); cursor: grab; }
+.tl-hscroll:hover .thumb { background: #46506a; }
+.tl-hscroll.dragging .thumb { background: #5a6684; cursor: grabbing; }
 .empty-hint { position: absolute; inset: var(--ruler-h) 0 0 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; color: var(--muted); pointer-events: none; text-align: center; }
 .empty-hint h2 { margin: 0; font-size: 20px; color: var(--text); font-weight: 600; }
 .empty-hint .row { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; pointer-events: auto; }

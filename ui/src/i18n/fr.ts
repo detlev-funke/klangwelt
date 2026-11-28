@@ -3090,6 +3090,9 @@ const dict: Dict = {
   "Couldn't look for a newer version – no connection?": "Impossible de rechercher une version plus récente – pas de connexion ?",
   "The new version couldn't be loaded – no connection?": "La nouvelle version n'a pas pu être chargée – pas de connexion ?",
   "Update now": "Mettre à jour",
+
+  // horizontal scrollbar of the timeline (components/timeline.ts)
+  "Scroll through the piece – drag the bar, click beside it to page": "Parcourir le morceau – faire glisser la barre, cliquer à côté pour avancer d'une page",
 };
 
 export default dict;

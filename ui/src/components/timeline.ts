@@ -33,7 +33,7 @@ import { RULER_H, act, clipLengthBeats, counterpointMarks, rangeFocus, run, sele
 import type { Clip, Command, Note, Project, Track, TrackGroup } from "../types.js";
 import { EXPRS, type ExprKey, exprKeysFor, exprLanes, exprValue, laneKeyFor, withExpr } from "../expression.js";
 import { addNoteAt, entry, entryGrid, entryStep, entryTrack, keyLabel, keyLabelsVersion, newNoteLength, noteValue, setEntryPosition, valueLabel } from "../noteinput.js";
-import { clipSpan, fmtShift, gridLabel, gridOf, rangeGrid, rangeLabel, snapTo } from "../editmath.js";
+import { type HScroll, clipSpan, fmtShift, gridLabel, gridOf, hScroll, rangeGrid, rangeLabel, snapTo } from "../editmath.js";
 
 const WAVE_BUCKETS = 2400;
 const waves = new Map<string, Float32Array | "loading">();
@@ -83,6 +83,8 @@ const DOUBLE_TAP_MS = 380;
 const DOUBLE_TAP_PX = 28;
 /** Touch: moving less than this still counts as holding still / a tap. */
 const TOUCH_SLOP = 9;
+/** Height of the horizontal scrollbar at the bottom edge (pixels, as in styles.css). */
+const HBAR_H = 12;
 
 type Drag =
   | {
@@ -217,6 +219,11 @@ class KwTimeline extends HTMLElement {
   #lastTap: { t: number; x: number; y: number } | null = null;
   /** Until then the browser's own dblclick/contextmenu are ignored (the touch gesture did it). */
   #quietUntil = 0;
+  /** Horizontal scrollbar at the bottom edge: the whole piece, the thumb is the visible part. */
+  #hbar = h("div", { class: "tl-hscroll" }, h("div", { class: "thumb" }));
+  #hgeo: HScroll | null = null;
+  /** Dragging the thumb: start position and scale, kept for the whole gesture. */
+  #hdrag: { x0: number; at0: number; beatsPerPx: number; maxBeats: number } | null = null;
 
   connectedCallback(): void {
     if (this.childElementCount) return;
@@ -236,7 +243,9 @@ class KwTimeline extends HTMLElement {
         h("button", { class: "btn rec", title: t("Record from the microphone (R) – creates an audio track"), onclick: () => toggleRecord() }, icon("mic"), t("Record")),
       ),
     );
-    this.append(this.#canvas, this.#hint, this.#keysHint);
+    this.append(this.#canvas, this.#hint, this.#keysHint, this.#hbar);
+    this.#hbar.title = t("Scroll through the piece – drag the bar, click beside it to page");
+    this.#initHBar();
 
     new ResizeObserver(() => this.#invalidate()).observe(this);
     effect(() => {
@@ -352,6 +361,68 @@ class KwTimeline extends HTMLElement {
       if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return b;
     }
     return null;
+  }
+
+  // ---------- Horizontal scrollbar ----------
+  #initHBar(): void {
+    const bar = this.#hbar;
+    const thumb = bar.firstElementChild as HTMLElement;
+    bar.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      const g = this.#hgeo;
+      if (!g) return;
+      const ppb = this.#ppb();
+      if (e.target === thumb) {
+        this.#hdrag = { x0: e.clientX, at0: viewport.peek().scrollX / ppb, beatsPerPx: g.beatsPerPx, maxBeats: g.maxBeats };
+        bar.setPointerCapture(e.pointerId);
+        bar.classList.add("dragging");
+        return;
+      }
+      // beside the thumb: page by most of a view toward the click
+      const x = e.clientX - bar.getBoundingClientRect().left;
+      const dir = x < g.thumbX ? -1 : 1;
+      viewport.update((v) => ({ ...v, scrollX: Math.max(0, v.scrollX + dir * this.#width * 0.9) }));
+    });
+    bar.addEventListener("pointermove", (e) => {
+      const d = this.#hdrag;
+      if (!d) return;
+      const at = Math.max(0, Math.min(d.maxBeats, d.at0 + (e.clientX - d.x0) * d.beatsPerPx));
+      viewport.update((v) => ({ ...v, scrollX: at * v.pxPerBeat }));
+    });
+    const end = (e: PointerEvent) => {
+      if (!this.#hdrag) return;
+      this.#hdrag = null;
+      bar.classList.remove("dragging");
+      try {
+        if (bar.hasPointerCapture(e.pointerId)) bar.releasePointerCapture(e.pointerId);
+      } catch {
+        /* ignore */
+      }
+    };
+    bar.addEventListener("pointerup", end);
+    bar.addEventListener("pointercancel", end);
+  }
+
+  /** Thumb position and size for the current view (called while drawing). */
+  #updateHBar(p: Project, w: number): void {
+    const bar = this.#hbar;
+    const show = p.tracks.length > 0;
+    if (bar.hidden === show) bar.hidden = !show;
+    if (!show) {
+      this.#hgeo = null;
+      return;
+    }
+    let end = 0;
+    for (const tr of p.tracks) for (const c of tr.clips) end = Math.max(end, c.startBeats + clipLengthBeats(c, p.tempoBpm));
+    const ppb = this.#ppb();
+    const g = hScroll(end, p.beatsPerBar, viewport.peek().scrollX / ppb, w / ppb, w);
+    this.#hgeo = g;
+    const thumb = bar.firstElementChild as HTMLElement;
+    const left = `${Math.round(g.thumbX * 10) / 10}px`;
+    const width = `${Math.round(g.thumbW * 10) / 10}px`;
+    if (thumb.style.left !== left) thumb.style.left = left;
+    if (thumb.style.width !== width) thumb.style.width = width;
   }
 
   // ---------- Coordinates ----------
@@ -1284,6 +1355,11 @@ class KwTimeline extends HTMLElement {
 
   #wheel(e: WheelEvent): void {
     e.preventDefault();
+    // over the scrollbar the wheel scrolls through time
+    if (!e.ctrlKey && !e.metaKey && e.target instanceof Node && this.#hbar.contains(e.target)) {
+      viewport.update((v) => ({ ...v, scrollX: Math.max(0, v.scrollX + (e.deltaX || e.deltaY)) }));
+      return;
+    }
     const rect = this.getBoundingClientRect();
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
@@ -1404,8 +1480,9 @@ class KwTimeline extends HTMLElement {
 
     // shortcut line right below the last track – at the bottom edge when the tracks go further
     const below = RULER_H + contentHeight(p) - viewport.peek().scrollY + 8;
-    const hintTop = `${Math.round(Math.max(RULER_H + 4, Math.min(below, hh - this.#keysHint.offsetHeight - 6)))}px`;
+    const hintTop = `${Math.round(Math.max(RULER_H + 4, Math.min(below, hh - HBAR_H - this.#keysHint.offsetHeight - 6)))}px`;
     if (this.#keysHint.style.top !== hintTop) this.#keysHint.style.top = hintTop;
+    this.#updateHBar(p, w);
 
     // Track rows (note rows with pitch lanes)
     rows.forEach(({ track: t, y, h: rh }, i) => {

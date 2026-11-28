@@ -2957,6 +2957,9 @@ const dict: Dict = {
   "Couldn't look for a newer version – no connection?": "Konnte nicht nach einer neueren Version suchen – keine Verbindung?",
   "The new version couldn't be loaded – no connection?": "Die neue Version ließ sich nicht laden – keine Verbindung?",
   "Update now": "Jetzt aktualisieren",
+
+  // horizontal scrollbar of the timeline (components/timeline.ts)
+  "Scroll through the piece – drag the bar, click beside it to page": "Durch das Stück blättern – Leiste ziehen, daneben klicken blättert um eine Ansicht",
 };
 
 export default dict;

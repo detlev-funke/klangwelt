@@ -1,7 +1,7 @@
 // Pure calculation helpers of the timeline (ui/src/editmath.ts) – directly from the build (ui/dist).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { clipSpan, fmtShift, rangeGrid, snapTo } from "../../ui/dist/editmath.js";
+import { clipSpan, fmtShift, hScroll, rangeGrid, snapTo } from "../../ui/dist/editmath.js";
 import { setLanguage } from "../../ui/dist/i18n.js";
 import { loadDict } from "../../ui/scripts/i18n-keys.mjs";
 
@@ -81,4 +81,27 @@ test("files: audio, scores, folders", async () => {
   assert.ok(!isAudioPath("x.mxl") && !isAudioPath("ordner"));
   assert.ok(isScorePath("x.musicxml") && isScorePath("C:\\Noten") && !isScorePath("x.wav"));
   assert.equal(baseName("C:\\Musik\\Lied.wav"), "Lied.wav");
+});
+
+test("hScroll: the bar spans the piece plus room, the thumb is the visible part", () => {
+  // piece ends at beat 30 → 32 (8 bars) + 8 beats of room = 40 beats; view 10 beats on 400 px
+  const g = hScroll(30, 4, 0, 10, 400);
+  assert.equal(g.totalBeats, 40);
+  assert.equal(g.maxBeats, 30);
+  assert.equal(g.thumbX, 0);
+  assert.equal(g.thumbW, 100);
+  assert.equal(g.beatsPerPx, 30 / 300);
+  // scrolled to the end: the thumb touches the right edge
+  const e = hScroll(30, 4, 30, 10, 400);
+  assert.equal(e.thumbX + e.thumbW, 400);
+  // scrolled past the piece: the bar grows with the view, the thumb stays at the right edge
+  const far = hScroll(30, 4, 100, 10, 400);
+  assert.equal(far.totalBeats, 110);
+  assert.equal(Math.round(far.thumbX + far.thumbW), 400);
+  // everything fits: the thumb fills the bar, nothing to drag
+  const fit = hScroll(4, 4, 0, 200, 400);
+  assert.equal(fit.thumbW, 400);
+  assert.equal(fit.beatsPerPx, 0);
+  // a long piece: the thumb keeps a grabbable width
+  assert.equal(hScroll(4000, 4, 0, 10, 400).thumbW, 24);
 });

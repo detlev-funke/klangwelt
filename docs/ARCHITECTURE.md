@@ -171,6 +171,12 @@ command belongs in `crates/klang-app/src/commands.rs`, a new agent tool in
 One canvas for ruler and tracks; gestures are a `Drag` state:
 * `pan`: dragging the ruler moves `viewport.scrollX`; without movement the
   click sets the playback position.
+* The **horizontal scrollbar** (`.tl-hscroll`, an element over the bottom edge of
+  the canvas) stands for the piece: up to the end of the last clip rounded up to bars,
+  plus two bars or a quarter of the view, and always at least up to the end of the view
+  (`hScroll` in `ui/src/editmath.ts`). Dragging the thumb keeps the scale of the
+  gesture's start; a click beside it pages by 90 % of the width; the mouse wheel over it
+  scrolls through time.
 * `range`: Shift/Ctrl selects a time range; the grid is beats, or bars when
   zoomed far out. On release it goes to the core via `set_loop_range`.
 * `marquee`: selection rectangle on an empty lane. `noteSel` only holds notes

@@ -102,8 +102,8 @@ impl WindVoice {
         let c = |v: f32| v.clamp(0.0, 1.0);
         let (ansatz, koerper) = (c(p.ansatz), c(p.koerper));
         let held = n.dur_secs.max(0.03);
-        let release = if p.brass { 0.05 + 0.13 * koerper } else { 0.04 + 0.1 * koerper };
-        let attack = if p.brass { 0.012 + 0.06 * (1.0 - ansatz) + 0.05 * koerper } else { 0.01 + 0.07 * (1.0 - ansatz) + 0.03 * koerper };
+        let release = if p.brass { 0.06 + 0.13 * koerper } else { 0.05 + 0.1 * koerper };
+        let attack = if p.brass { 0.02 + 0.07 * (1.0 - ansatz) + 0.05 * koerper } else { 0.018 + 0.08 * (1.0 - ansatz) + 0.03 * koerper };
         let freq = midi_to_hz(n.midi);
         let mut rng = Rng(seed.wrapping_mul(2_654_435_761) | 1);
         let vib_phase = rng.next().abs() * 2.0 * PI;
@@ -119,22 +119,22 @@ impl WindVoice {
             held,
             len: ((held + release) * sr) as usize,
             attack,
-            bloom: if p.brass { 0.12 * ansatz } else { 0.04 * ansatz },
+            bloom: if p.brass { 0.08 * ansatz } else { 0.03 * ansatz },
             release,
             scoop: if p.brass { 0.12 + 0.45 * (1.0 - ansatz) } else { 0.0 },
             scoop_t: 0.025 + 0.05 * (1.0 - ansatz) + 0.03 * koerper,
             vib_depth: 0.32 * c(p.vibrato),
             vib_phase,
             hohl: c(p.hohl),
-            base_ratio: if p.brass { 1.2 + 5.0 * c(p.helligkeit).powf(1.3) } else { 1.5 + 9.0 * c(p.helligkeit).powf(1.3) } * 2f32.powf(1.2 * brightness),
-            blare: if p.brass { 1.0 + 3.5 * c(p.schmettern) } else { 0.3 + 1.0 * c(p.schmettern) },
-            max_cut: 1400.0 + 9000.0 * (1.0 - koerper).powi(2),
-            drive: if p.brass { 2.5 * c(p.schmettern) } else { 0.6 * c(p.schmettern) },
+            base_ratio: if p.brass { 1.1 + 4.0 * c(p.helligkeit).powf(1.3) } else { 1.4 + 7.0 * c(p.helligkeit).powf(1.3) } * 2f32.powf(1.2 * brightness),
+            blare: if p.brass { 0.8 + 2.8 * c(p.schmettern) } else { 0.25 + 0.8 * c(p.schmettern) },
+            max_cut: 1200.0 + 7000.0 * (1.0 - koerper).powi(2),
+            drive: if p.brass { 1.6 * c(p.schmettern) } else { 0.4 * c(p.schmettern) },
             thin: if p.brass { 0.15 + 0.6 * (1.0 - koerper) } else { 0.0 },
             brass: p.brass,
             breath: 0.12 * c(p.luft),
-            chiff: if p.brass { 0.05 * ansatz } else { 0.1 * ansatz * (0.4 + c(p.luft)) },
-            formant_amt: if p.brass { 1.6 } else { 0.9 },
+            chiff: if p.brass { 0.03 * ansatz } else { 0.07 * ansatz * (0.4 + c(p.luft)) },
+            formant_amt: if p.brass { 1.2 } else { 0.7 },
             mute: if p.brass { c(p.daempfer) } else { 0.0 },
             velocity: n.velocity.clamp(0.0, 1.0),
             phase: rng.next().abs(),

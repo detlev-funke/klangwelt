@@ -1306,15 +1306,28 @@ recording.
       two formants of the instrument (`koerper`: oboe high and nasal … bassoon low),
     - an **air jet** (flute, `luft` ≥ 0.45): jet delay and cubic jet; the pressure rises
       with the pitch, the jet gets shorter up high; above D6 a nearly pure tone with breath.
-    What the bell radiates: a high-pass by size (a small bell radiates higher) and a
-    low-pass by size (trumpet bright … horn and tuba dark) that
-    opens with loudness (`schmettern`: the wave steepens, brassy when blown hard); breath
-    noise rides on the pressure, the pitch drifts slowly, vibrato after the attack (a little
-    by default, brass less than woodwinds), a mute for brass. The valve speaks above the
+    Brass on its way out: **wave steepening** – louder parts of the wave travel faster, a
+    short line is read the earlier the higher the pressure (more the harder it is blown,
+    `schmettern`); the shift changes by less than a sample per sample (`STEEP_RATE`), so
+    the read position never folds back – a fold is a discontinuity, heard as crackle.
+    Then what the bell radiates: a high-pass by size (a small bell radiates higher), two
+    broad brass formants (trumpet near 1.2 and 2.5 kHz … tuba low) and a low-pass by size
+    (trumpet bright … horn and tuba dark) that opens with loudness. Brass is blown well
+    above its threshold even softly (near it the lips swing almost sinusoidally – a flute,
+    not a trumpet), capped by the pitch (low notes go wild above about 1.07).
+    The breath is turbulence – white noise low-passed – riding on the pressure (white noise
+    into a valve, reed or jet knocks it against its limits at random: crackle); the jet and
+    the clarinet take less of it and get air on the outside instead. What leaves an
+    instrument has no DC (a high-pass at 30 % of the note: blowing a jet on shifts the mean,
+    heard as a thump). The pitch drifts slowly, vibrato after the attack (a little by
+    default, brass less than woodwinds), a mute for brass. The valve speaks above the
     bore's mode, more so the lower the note: `valve_tune` lengthens the bore by a parabola
-    in cents, `FLUTE_TUNE` tunes the jet – both measured with the ignored tests `calibrate`,
-    `scan_reeds` (every semitone, three dynamics) and `wobble` (pitch steadiness); the
-    ranges play within about 10 cents.
+    in cents (brass a little more than the reeds), `FLUTE_TUNE` tunes the jet – measured
+    with the ignored tests `calibrate`, `scan_reeds` (every semitone, three dynamics) and
+    `wobble` (pitch steadiness); the ranges play within about 10 cents. The ignored tests
+    `wind_presets_diag` and `wind_phrase_diag` (klang-app) show every starting point's
+    partials, steadiness and what isn't periodic above 4 kHz; with `KLANG_DIAG_WAV` set to a
+    folder the phrase also lands there as WAV.
     The delay lines come from the live mixer's arena slots (like the plucked strings) and
     are cleared when a voice starts; one `WindVoice` serves the live mixer and
     `render_wind` alike (tested equal). The instruments are the Character field's starting

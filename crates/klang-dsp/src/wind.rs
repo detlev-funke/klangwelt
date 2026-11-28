@@ -62,6 +62,16 @@ pub const RELEASE_MAX: f32 = 0.25;
 /// The lips' resonance: quality and gain for steady pressure.
 const LIP_Q: f32 = 4.0;
 const LIP_GAIN: f32 = 2.8;
+/// The brass formants: quality and how much of each is added.
+const BRASS_FORM_Q: f32 = 0.7;
+const BRASS_FORM_G: (f32, f32) = (1.0, 1.0);
+/// Longest shift of the brass's wave steepening (samples): the loudest crest arrives this much early.
+const STEEP_MAX: f32 = 12.0;
+/// How fast the steepening shift may change (samples per sample, below 1).
+const STEEP_RATE: f32 = 0.35;
+/// Length of the steepening line (a power of two, more than twice [`STEEP_MAX`]).
+const STEEP_LEN: usize = 64;
+
 /// Bore length factor that puts the flute on pitch (measured with `calibrate`).
 const FLUTE_TUNE: f32 = 1.0128;
 /// Highest note the flute's jet model plays (D6); above it a nearly pure tone.
@@ -118,9 +128,11 @@ impl Line {
 
 /// Bore length factor that puts the valve (lips, reed) on pitch: it speaks above the bore's
 /// mode, more so the lower the note (measured with `calibrate`: cents as a parabola).
-fn valve_tune(midi: f32) -> f32 {
+/// `at_c4`: cents at middle C, `slope`: cents fewer per semitone up (brass is blown harder than
+/// the reeds and needs a little more).
+fn valve_tune(midi: f32, at_c4: f32, slope: f32) -> f32 {
     let d = midi - 60.0;
-    2f32.powf((190.0 - 3.34 * d + 0.0345 * d * d) / 1200.0)
+    2f32.powf((at_c4 - slope * d + 0.0345 * d * d) / 1200.0)
 }
 
 /// Phase delay (samples) of the loss filter y = (1 − c)·x + c·x₋₁ at low frequencies.
@@ -194,12 +206,27 @@ pub struct WindVoice {
     rad_g: f32,
     rad_base: f32,
     rad_oct: f32,
-    /// reeds on a conical bore: two formants of the instrument
+    /// two formants of the instrument (reeds on a conical bore, brass) and how much of each
     formants: Option<(Biquad, Biquad)>,
+    form_g: (f32, f32),
     /// flute above [`FLUTE_TOP`]: a nearly pure tone instead of the jet
     pure: bool,
     phase: f32,
     breath_bp: Biquad,
+    /// the breath's turbulence: white noise low-passed (one pole)
+    turb: f32,
+    turb_a: f32,
+    /// how much of it goes into the valve, the reed or the jet (the rest is air on the outside)
+    inject: f32,
+    /// brass: wave steepening on the way out – a short line read earlier the higher the pressure
+    steep: [f32; STEEP_LEN],
+    steep_w: usize,
+    steep_k: f32,
+    steep_s: f32,
+    /// what leaves the instrument has no DC: a jet or a valve blown on shifts the mean (a thump)
+    out_x1: f32,
+    out_y1: f32,
+    out_r: f32,
 }
 
 impl WindVoice {
@@ -268,6 +295,7 @@ impl WindVoice {
             bell_y1: 0.0,
             rng,
             formants: None,
+            form_g: (1.6, 1.1),
             radiate: false,
             rad: Svf::default(),
             rad2: Svf::default(),
@@ -277,6 +305,16 @@ impl WindVoice {
             pure: false,
             phase: 0.0,
             breath_bp: Biquad::bandpass((3.0 * freq).min(sr * 0.4), 1.2, sr),
+            turb: 0.0,
+            turb_a: 1.0 - (-2.0 * PI * 1800.0 / sr).exp(),
+            inject: match model { Model::Clarinet => 1.1, Model::Jet => 1.6, _ => 2.2 },
+            steep: [0.0; STEEP_LEN],
+            steep_w: 0,
+            steep_k: 0.0,
+            steep_s: 0.0,
+            out_x1: 0.0,
+            out_y1: 0.0,
+            out_r: (-2.0 * PI * (0.3 * freq).clamp(15.0, 90.0) / sr).exp(),
         };
         match model {
             Model::Lips => {
@@ -285,9 +323,10 @@ impl WindVoice {
                 // larger instruments lose their highs in the bore: darker
                 v.loss_c = (0.05 + 0.5 * koerper + 0.2 * (1.0 - bright)).min(0.5);
                 // the lips pull the pitch up: a longer bore
-                v.delay = (2.0 * sr / freq + 3.0) * valve_tune(n.midi) - one_zero_delay(v.loss_c);
-                v.pressure = 0.55 + (0.3 + 0.4 * blow) * velocity;
-                v.out_gain = 2.6;
+                v.delay = (2.0 * sr / freq + 3.0) * valve_tune(n.midi, 200.0, 2.92) - one_zero_delay(v.loss_c);
+                // above the threshold even when played softly (richer), but never so hard that the lips go wild
+                v.pressure = (0.72 + (0.3 + 0.4 * blow) * velocity).min(1.07 + 0.17 * ((n.midi - 50.0) / 12.0).clamp(0.0, 1.0));
+                v.out_gain = 1.5;
                 v.scoop = 0.15 + 0.4 * (1.0 - ansatz);
                 v.scoop_t = 0.03 + 0.05 * (1.0 - ansatz) + 0.03 * koerper;
                 v.noise = 0.02 + 0.08 * c(p.luft);
@@ -296,6 +335,13 @@ impl WindVoice {
                 v.radiate = true;
                 v.rad_base = 430.0 * 2f32.powf(2.4 * (1.0 - koerper) + 1.0 * (bright - 0.5));
                 v.rad_oct = 1.2 + 1.6 * blow;
+                // the brass formants: trumpet near 1.2 and 2.5 kHz … tuba low
+                v.formants = Some((
+                    Biquad::bandpass((1250.0 - 950.0 * koerper).min(sr * 0.4), BRASS_FORM_Q, sr),
+                    Biquad::bandpass((2600.0 - 1800.0 * koerper).min(sr * 0.4), BRASS_FORM_Q, sr),
+                ));
+                v.form_g = BRASS_FORM_G;
+                v.steep_k = STEEP_MAX * (0.35 + 0.65 * blow) * (1.0 - 0.5 * koerper) * sr / 48_000.0;
             }
             Model::Clarinet => {
                 v.loss_c = 0.35 + 0.4 * (1.0 - bright);
@@ -308,7 +354,7 @@ impl WindVoice {
                 // a reed valve on a bore with every partial – the lips' valve without its scoop
                 v.reflect = 0.85;
                 v.loss_c = 0.1 + 0.2 * (1.0 - bright);
-                v.delay = (2.0 * sr / freq + 3.0) * valve_tune(n.midi) - one_zero_delay(v.loss_c);
+                v.delay = (2.0 * sr / freq + 3.0) * valve_tune(n.midi, 190.0, 3.34) - one_zero_delay(v.loss_c);
                 v.pressure = 0.55 + (0.25 + 0.35 * blow) * velocity;
                 v.out_gain = 1.3;
                 v.noise = 0.04 + 0.14 * c(p.luft);
@@ -395,7 +441,9 @@ impl WindVoice {
 
         let level = self.level(t);
         let noise = self.rng.next();
-        let breath = self.pressure * level * (1.0 + self.noise * noise);
+        // turbulence is band-limited: white noise into a valve or a jet makes it crackle
+        self.turb += self.turb_a * (noise - self.turb);
+        let breath = self.pressure * level * (1.0 + self.inject * self.noise * self.turb);
         let y = if self.pure {
             self.phase += midi_to_hz(self.note.midi) / ratio / sr;
             if self.phase >= 1.0 {
@@ -435,6 +483,7 @@ impl WindVoice {
                 self.bell_x1 = self.last[0];
                 self.bell_y1 = hp;
                 let y = (1.0 - self.bell) * self.last[0] + self.bell * hp;
+                let y = if self.steep_k > 0.0 { self.steepen(y, level) } else { y };
                 if self.radiate {
                     if i % 16 == 0 {
                         let blown = self.note.velocity.clamp(0.0, 1.0) * level;
@@ -444,7 +493,7 @@ impl WindVoice {
                     let y = self.rad.lowpass(y, self.rad_g, 1.414);
                     let y = self.rad2.lowpass(y, self.rad_g, 1.414);
                     match self.formants.as_mut() {
-                        Some((f1, f2)) => y + 1.6 * f1.process(y) + 1.1 * f2.process(y),
+                        Some((f1, f2)) => y + self.form_g.0 * f1.process(y) + self.form_g.1 * f2.process(y),
                         None => y,
                     }
                 } else {
@@ -457,7 +506,7 @@ impl WindVoice {
                 let pd = -0.95 * lossy - breath;
                 let reed = (0.7 - 0.3 * pd).clamp(-1.0, 1.0);
                 self.last[0] = self.lines[0].tick(a, (breath + pd * reed).clamp(-4.0, 4.0), delay);
-                self.last[0]
+                self.last[0] + 0.08 * level * self.noise * self.breath_bp.process(noise)
             }
             Model::Jet => {
                 // one-pole loss on the reflection, then DC blocked
@@ -473,9 +522,15 @@ impl WindVoice {
                 let pd = self.lines[1].tick(a, pd, self.split * delay);
                 let jet = (pd * (pd * pd - 1.0)).clamp(-1.0, 1.0);
                 self.last[0] = self.lines[0].tick(a, (jet + 0.5 * temp).clamp(-4.0, 4.0), delay);
-                0.3 * self.last[0]
+                0.3 * self.last[0] + 0.12 * level * self.noise * self.breath_bp.process(noise)
             }
             }
+        };
+        let y = {
+            let d = y - self.out_x1 + self.out_r * self.out_y1;
+            self.out_x1 = y;
+            self.out_y1 = d;
+            d
         };
         let mut y = y * self.out_gain * self.note.velocity.clamp(0.0, 1.0).sqrt();
         if self.mute > 0.0 {
@@ -488,6 +543,24 @@ impl WindVoice {
             y *= left;
         }
         if y.is_finite() { y.clamp(-1.5, 1.5) } else { 0.0 }
+    }
+
+    /// Wave steepening: louder parts of the wave travel faster through the bore, the crests
+    /// catch up with the fronts – what makes brass blare. A short line read the earlier, the higher
+    /// the pressure (the shift grows with how hard the note is blown).
+    #[inline]
+    fn steepen(&mut self, y: f32, level: f32) -> f32 {
+        self.steep[self.steep_w] = y;
+        let shift = (self.steep_k * 6.0 * level * self.note.velocity.clamp(0.0, 1.0) * y.clamp(-1.5, 1.5)).clamp(-STEEP_MAX, STEEP_MAX);
+        // less than a sample per sample: the read position only moves forward (no fold, no crackle)
+        self.steep_s += (shift - self.steep_s).clamp(-STEEP_RATE, STEEP_RATE);
+        let d = (STEEP_MAX + 1.0 - self.steep_s).clamp(1.0, (STEEP_LEN - 2) as f32);
+        let i = d as usize;
+        let fr = d - i as f32;
+        let p0 = (self.steep_w + STEEP_LEN - i) & (STEEP_LEN - 1);
+        let p1 = (p0 + STEEP_LEN - 1) & (STEEP_LEN - 1);
+        self.steep_w = (self.steep_w + 1) & (STEEP_LEN - 1);
+        self.steep[p0] * (1.0 - fr) + self.steep[p1] * fr
     }
 
     /// The lips' resonance for the current pitch (`ratio`: delay ratio, below 1 = higher).

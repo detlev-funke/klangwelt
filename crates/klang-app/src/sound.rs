@@ -1665,4 +1665,144 @@ mod tests {
         assert_eq!(r.anzeige.len(), 4);
         assert!(r.testton.contains("B♭3"));
     }
+
+    /// Every wind starting point over the demo phrase: pitch, partials, steadiness from period to period.
+    #[test]
+    #[ignore]
+    fn wind_presets_diag() {
+        let list: [(InstrumentKind, &str, f32); 11] = [
+            (InstrumentKind::Brass, "Trompete", 60.0), (InstrumentKind::Brass, "Flügelhorn", 60.0), (InstrumentKind::Brass, "Posaune", 48.0),
+            (InstrumentKind::Brass, "Horn", 53.0), (InstrumentKind::Brass, "Tuba", 36.0), (InstrumentKind::Brass, "Big Band", 60.0),
+            (InstrumentKind::Woodwind, "Flöte", 72.0), (InstrumentKind::Woodwind, "Klarinette", 60.0), (InstrumentKind::Woodwind, "Oboe", 67.0),
+            (InstrumentKind::Woodwind, "Saxofon", 60.0), (InstrumentKind::Woodwind, "Fagott", 43.0),
+        ];
+        for (kind, name, base) in list {
+            let mut inst = default_instrument(kind);
+            let (x, y) = field_preset(kind, "charakter", name).expect(name);
+            apply_field(&mut inst, "charakter", x, y).unwrap();
+            let mut line = format!("{name:<11}");
+            for (iv, vel) in [(0.0, 0.75), (7.0, 0.75), (12.0, 0.9), (-5.0, 0.75)] {
+                let midi = base + iv;
+                let x = render_instrument(Some(&inst), &[NoteSpec::new(0.0, 1.2, midi, vel)], 1.2, SR);
+                let f0 = 440.0 * 2f32.powf((midi - 69.0) / 12.0);
+                let seg = &x[(0.35 * SR) as usize..(1.0 * SR) as usize];
+                let peak = seg.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+                // steadiness: correlation of each period with the next (1 = perfectly periodic)
+                let per = (SR / f0).round() as usize;
+                let mut worst = 1.0f32;
+                let mut k = 0;
+                while k + 2 * per < seg.len() {
+                    let (a, b) = (&seg[k..k + per], &seg[k + per..k + 2 * per]);
+                    let (mut ab, mut aa, mut bb) = (0.0f32, 0.0f32, 0.0f32);
+                    for i in 0..per {
+                        ab += a[i] * b[i];
+                        aa += a[i] * a[i];
+                        bb += b[i] * b[i];
+                    }
+                    worst = worst.min(ab / (aa * bb).sqrt().max(1e-9));
+                    k += per;
+                }
+                // partials (dB re the fundamental), Hann window
+                let amp = |f: f32| {
+                    let (mut re, mut im) = (0.0f32, 0.0f32);
+                    let n = seg.len() as f32;
+                    for (i, v) in seg.iter().enumerate() {
+                        let w = 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / n).cos();
+                        let ph = 2.0 * std::f32::consts::PI * f * i as f32 / SR;
+                        re += w * v * ph.cos();
+                        im += w * v * ph.sin();
+                    }
+                    (re * re + im * im).sqrt()
+                };
+                let h1 = amp(f0).max(1e-9);
+                let parts: Vec<String> = (2..=8).map(|h| format!("{:.0}", 20.0 * (amp(h as f32 * f0) / h1).log10())).collect();
+                let c = analyze_sound(seg, SR).centroid_hz;
+                line += &format!(" | {midi:.0}: pk {peak:.2} st {worst:.3} c {c:.0} [{}]", parts.join(" "));
+            }
+            eprintln!("DIAG {line}");
+        }
+    }
+
+    /// The demo phrase of every wind starting point: per note the share of what is not periodic
+    /// above 4 kHz (residual against the period before) and how impulsive it is (crest).
+    #[test]
+    #[ignore]
+    fn wind_phrase_diag() {
+        let list: [(InstrumentKind, &str, f32); 11] = [
+            (InstrumentKind::Brass, "Trompete", 60.0), (InstrumentKind::Brass, "Flügelhorn", 60.0), (InstrumentKind::Brass, "Posaune", 48.0),
+            (InstrumentKind::Brass, "Horn", 53.0), (InstrumentKind::Brass, "Tuba", 36.0), (InstrumentKind::Brass, "Big Band", 60.0),
+            (InstrumentKind::Woodwind, "Flöte", 72.0), (InstrumentKind::Woodwind, "Klarinette", 60.0), (InstrumentKind::Woodwind, "Oboe", 67.0),
+            (InstrumentKind::Woodwind, "Saxofon", 60.0), (InstrumentKind::Woodwind, "Fagott", 43.0),
+        ];
+        let beat = 0.6f32;
+        let phrase: [(f32, f32, f32); 7] = [(0.0, 0.0, 0.9), (1.0, 4.0, 0.9), (2.0, 7.0, 0.9), (3.0, 12.0, 1.8), (5.0, 11.0, 0.45), (5.5, 9.0, 0.45), (6.0, 7.0, 1.9)];
+        for (kind, name, base) in list {
+            let mut inst = default_instrument(kind);
+            let (x, y) = field_preset(kind, "charakter", name).expect(name);
+            apply_field(&mut inst, "charakter", x, y).unwrap();
+            let notes: Vec<NoteSpec> = phrase.iter().map(|&(s, iv, l)| NoteSpec::new(s * beat, l * beat, base + iv, if s == 3.0 { 115.0 / 127.0 } else { 95.0 / 127.0 })).collect();
+            let x = render_instrument(Some(&inst), &notes, 8.0 * beat, SR);
+            if let Ok(dir) = std::env::var("KLANG_DIAG_WAV") {
+                // 24-bit stereo WAV of the dry phrase, for the same analysis as the export
+                let mut w: Vec<u8> = Vec::new();
+                let n = x.len() as u32;
+                let sr = SR as u32;
+                w.extend_from_slice(b"RIFF");
+                w.extend_from_slice(&(36 + n * 6).to_le_bytes());
+                w.extend_from_slice(b"WAVEfmt ");
+                w.extend_from_slice(&16u32.to_le_bytes());
+                w.extend_from_slice(&1u16.to_le_bytes());
+                w.extend_from_slice(&2u16.to_le_bytes());
+                w.extend_from_slice(&sr.to_le_bytes());
+                w.extend_from_slice(&(sr * 6).to_le_bytes());
+                w.extend_from_slice(&6u16.to_le_bytes());
+                w.extend_from_slice(&24u16.to_le_bytes());
+                w.extend_from_slice(b"data");
+                w.extend_from_slice(&(n * 6).to_le_bytes());
+                for v in &x {
+                    let q = ((v.clamp(-1.0, 1.0) * 8_388_607.0) as i32).to_le_bytes();
+                    w.extend_from_slice(&q[..3]);
+                    w.extend_from_slice(&q[..3]);
+                }
+                std::fs::write(format!("{dir}/dry-{}.wav", name.replace(" ", "")), w).unwrap();
+            }
+            // high-pass above ~4 kHz (two one-pole stages)
+            let hp = |v: &[f32]| -> Vec<f32> {
+                let a = (-2.0 * std::f32::consts::PI * 4000.0 / SR).exp();
+                let mut out = v.to_vec();
+                for _ in 0..2 {
+                    let (mut x1, mut y1) = (0.0f32, 0.0f32);
+                    for o in out.iter_mut() {
+                        let y = a * (y1 + *o - x1);
+                        x1 = *o;
+                        y1 = y;
+                        *o = y;
+                    }
+                }
+                out
+            };
+            let mut line = format!("{name:<11}");
+            for &(s, iv, l) in &phrase {
+                let midi = base + iv;
+                let f0 = 440.0 * 2f32.powf((midi - 69.0) / 12.0);
+                let per = (SR / f0).round() as usize;
+                let a = ((s * beat + 0.04) * SR) as usize;
+                let e = (((s + l) * beat - 0.02) * SR) as usize;
+                if e <= a + 4 * per {
+                    continue;
+                }
+                let seg = &x[a..e];
+                let h = hp(seg);
+                let total: f32 = seg.iter().map(|v| v * v).sum::<f32>() / seg.len() as f32;
+                // residual: what the period before doesn't explain
+                let res: Vec<f32> = (per..h.len()).map(|i| h[i] - h[i - per]).collect();
+                let rms = (res.iter().map(|v| v * v).sum::<f32>() / res.len() as f32).sqrt();
+                let (pk_i, peak) = res.iter().enumerate().fold((0usize, 0.0f32), |m, (i, v)| if v.abs() > m.1 { (i, v.abs()) } else { m });
+                let hf = (h.iter().map(|v| v * v).sum::<f32>() / h.len() as f32).sqrt();
+                line += &format!(" | {midi:.0}: hf {:.1}% res {:.2}% crest {:.1} @{:.3}", 100.0 * hf / total.sqrt(), 100.0 * rms / total.sqrt(), peak / rms.max(1e-9), (a + per + pk_i) as f32 / SR - s * beat);
+            }
+            eprintln!("PHRASE {line}");
+        }
+    }
+
 }

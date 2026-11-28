@@ -1228,7 +1228,11 @@ impl AppState {
         let sr = engine.info().sample_rate as f32;
         let inst = track.instrument.as_ref();
         let shift = if sound::transposes(inst) { track.pitch_semitones } else { 0.0 };
-        let (notes, secs) = sound::preview_notes(inst, pattern, self.tempo(), shift);
+        let kit_tune = sound::kit_tune(inst, track.pitch_semitones);
+        let (mut notes, secs) = sound::preview_notes(inst, pattern, self.tempo(), shift);
+        for n in &mut notes {
+            n.tune = (n.tune + kit_tune).clamp(-24.0, 24.0);
+        }
         let r = sound::render_track(inst, &notes, secs, sr, (60.0 / self.tempo()) as f32);
         let secs = r.mid.len() as f32 / sr;
         engine.preview_stereo(r.mid.into(), r.side.map(Into::into), util::db_to_gain(self.heard_gain_db(&track)), sound::reverb_send(inst));
@@ -1236,13 +1240,15 @@ impl AppState {
     }
 
     /// Play a single note (when placing/moving notes in the editor).
-    pub fn preview_note(&self, track_id: Id, midi: u8) -> CmdResult<()> {
+    /// Plays one note on a track's sound (`tune`: drums' tuning of the hit in semitones).
+    pub fn preview_note(&self, track_id: Id, midi: u8, tune: f32) -> CmdResult<()> {
         let track = self.instrument_track(track_id)?;
         let engine = self.engine()?;
         let sr = engine.info().sample_rate as f32;
         let inst = track.instrument.as_ref();
         let shift = if sound::transposes(inst) { track.pitch_semitones } else { 0.0 };
-        let note = NoteSpec::new(0.0, 0.45, midi as f32 + shift, 0.85);
+        let tune = (tune + sound::kit_tune(inst, track.pitch_semitones)).clamp(-24.0, 24.0);
+        let note = NoteSpec { tune, ..NoteSpec::new(0.0, 0.45, midi as f32 + shift, 0.85) };
         let r = sound::render_track(inst, &[note], 0.6, sr, (60.0 / self.tempo()) as f32);
         engine.preview_stereo(r.mid.into(), r.side.map(Into::into), util::db_to_gain(self.heard_gain_db(&track)), sound::reverb_send(inst));
         Ok(())
@@ -1487,12 +1493,15 @@ fn notes_key(track: &Track, notes: &[Note], length_beats: f64, out_sr: u32) -> S
 fn live_notes(track: &Track, notes: &[Note], length_beats: f64, out_sr: u32) -> LiveNotes {
     let inst = track.instrument.as_ref();
     let shift = if sound::transposes(inst) { track.pitch_semitones } else { 0.0 };
+    // drum kit: the track's pitch tunes every hit
+    let kit_tune = sound::kit_tune(inst, track.pitch_semitones);
     let notes: Vec<LiveNote> = notes
         .iter()
         .map(|n| LiveNote {
             vibrato: n.vibrato,
             brightness: n.brightness,
             bend: n.bend,
+            tune: (n.tune + kit_tune).clamp(-24.0, 24.0),
             ..LiveNote::new(n.start_beats, n.length_beats, n.pitch as f32 + shift, n.velocity as f32 / 127.0)
         })
         .collect();

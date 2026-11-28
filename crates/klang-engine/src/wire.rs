@@ -79,7 +79,7 @@ pub const CLIP_FIELDS: usize = 6;
 pub const NOTE_CLIP_FIELDS: usize = 6;
 
 /// Numbers per note in a [`Kind::Notes`] message.
-pub const NOTE_FIELDS: usize = 12;
+pub const NOTE_FIELDS: usize = 13;
 
 /// Numbers before the clips of an `Arrangement` message (tempo, beats per bar).
 pub const ARRANGEMENT_HEAD: usize = 2;
@@ -163,6 +163,7 @@ pub fn encode_notes(id: u32, n: &LiveNotes, mut buffer: impl FnMut(&Arc<[f32]>) 
             nt.vibrato as f64,
             nt.brightness as f64,
             nt.bend as f64,
+            nt.tune as f64,
             p.seed as f64,
             p.glide_from as f64,
             p.gap as f64,
@@ -196,8 +197,8 @@ pub fn decode_notes(d: &[f64], buffers: &HashMap<u32, Arc<[f32]>>) -> Option<(u3
         .chunks_exact(NOTE_FIELDS)
         .map(|c| {
             let mut n = LiveNote::new(c[0], c[1], c[2] as f32, c[3] as f32);
-            (n.vibrato, n.brightness, n.bend) = (c[4] as f32, c[5] as f32, c[6] as f32);
-            n.plan = Plan { seed: c[7] as u32, glide_from: c[8] as f32, gap: c[9] as f32, cut: c[10] as f32, table: (c[11] as u32).min(n_tables.saturating_sub(1) as u32) };
+            (n.vibrato, n.brightness, n.bend, n.tune) = (c[4] as f32, c[5] as f32, c[6] as f32, c[7] as f32);
+            n.plan = Plan { seed: c[8] as u32, glide_from: c[9] as f32, gap: c[10] as f32, cut: c[11] as f32, table: (c[12] as u32).min(n_tables.saturating_sub(1) as u32) };
             n
         })
         .collect();
@@ -322,7 +323,7 @@ mod tests {
         let sr = 48_000.0;
         let notes: Vec<LiveNote> = [(0.0, 1.0, 60.0), (1.0, 0.5, 64.5), (1.5, 2.0, 60.0)]
             .iter()
-            .map(|&(s, l, m)| LiveNote { bend: if m > 62.0 { -1.0 } else { 0.0 }, vibrato: 0.3, ..LiveNote::new(s, l, m, 0.7) })
+            .map(|&(s, l, m)| LiveNote { bend: if m > 62.0 { -1.0 } else { 0.0 }, vibrato: 0.3, tune: if m < 61.0 { 3.0 } else { 0.0 }, ..LiveNote::new(s, l, m, 0.7) })
             .collect();
         let shaping = Shaping { waerme: 0.3, breite: 0.6, farbe: 0.5, ..Default::default() };
         for patch in [

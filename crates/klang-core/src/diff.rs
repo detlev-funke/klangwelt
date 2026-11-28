@@ -174,7 +174,7 @@ struct Ev {
     len: i64,
     pitch: i16,
     velocity: u8,
-    expr: [i32; 3],
+    expr: [i32; 4],
     /// Recording: asset, source tempo, warp, duration.
     audio: Option<(String, i64, bool, i64)>,
 }
@@ -199,7 +199,7 @@ fn events(t: &Track, bpm: f64) -> Vec<Ev> {
                 len: q(n.length_beats),
                 pitch: n.pitch as i16,
                 velocity: n.velocity,
-                expr: [q(n.vibrato as f64) as i32, q(n.brightness as f64) as i32, q(n.bend as f64) as i32],
+                expr: [q(n.vibrato as f64) as i32, q(n.brightness as f64) as i32, q(n.bend as f64) as i32, q(n.tune as f64) as i32],
                 audio: None,
             })),
             ClipSource::Audio { asset_id, source_bpm, warp, duration_secs } => out.push(Ev {
@@ -207,7 +207,7 @@ fn events(t: &Track, bpm: f64) -> Vec<Ev> {
                 len: q(c.length_beats(bpm)),
                 pitch: -1,
                 velocity: 0,
-                expr: [0; 3],
+                expr: [0; 4],
                 audio: Some((asset_id.clone(), q(*source_bpm), *warp, q(*duration_secs))),
             }),
         }

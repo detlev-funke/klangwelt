@@ -124,7 +124,7 @@ A group's `gainDb` adds to its tracks' levels, its `mute`/`solo` act on all of t
 Expression of individual notes (in `setClipNotes`): `velocity` 1–127 (pp≈32, p≈48, mp≈64, mf≈80, f≈100, ff≈120; crescendo = rising values), \
 `vibrato` 0–1 semitone depth (0.3 = vocal), `brightness` −1…+1, `bend` −12…+12 semitones slide-in (−2 = glide in from below). \
 Staccato = roughly halve the note length, legato = extend to the next note, accent = velocity +25. \
-Pluck and bass use all of them; drums only velocity and brightness. You can omit neutral values (0).\n\
+Pluck and bass use all of them; drums only velocity, brightness and `tune` −24…+24 semitones (the key stays the drum, the hit sounds higher or lower – a kick tuned +5 is still a kick). You can omit neutral values (0).\n\
 Sound workshop (instrument tracks): instruments pluck, organ (stops subbass, prinzipal, floete, quinte, oktave, mixtur), harpsichord (achtfuss, vierfuss, laute), drums (each key a drum: 36 kick, 37 rim, 38 snare, 39 clap, 42/46 hi-hat closed/open, 41/45/48 toms, 49 crash, 51 ride, 56 cowbell, 70 shaker; every other key plays a tuned drum at its pitch – kick below 48, tom 48–71, snare from 72; with tasten = 1 every key does, for melodies and bass lines on drums), bass synth and synth (pads, long sounds). \
 `list_instruments` lists all parameters, `create_instrument_track` creates a track with a pattern, `set_instrument` switches the instrument, \
 `describe_sound` measures the sound, `set_sound` changes parameters, `preview_sound` plays it. Every instrument has three fields (`set_sound_field`): \
@@ -251,7 +251,8 @@ fn command_schema() -> Value {
         "velocity": { "type": "integer", "minimum": 1, "maximum": 127, "description": "Velocity: pp≈32, p≈48, mp≈64, mf≈80, f≈100, ff≈120" },
         "vibrato": { "type": "number", "minimum": 0, "maximum": 1, "description": "Vibrato depth in semitones, sets in with a delay (0.3 ≈ vocal); omit = 0" },
         "brightness": { "type": "number", "minimum": -1, "maximum": 1, "description": "Brightness relative to the instrument (−1 darker … +1 brighter); omit = 0" },
-        "bend": { "type": "number", "minimum": -12, "maximum": 12, "description": "Slide-in: the note starts this many semitones off and glides in (−2 = from below); omit = 0" } },
+        "bend": { "type": "number", "minimum": -12, "maximum": 12, "description": "Slide-in: the note starts this many semitones off and glides in (−2 = from below); omit = 0" },
+        "tune": { "type": "number", "minimum": -24, "maximum": 24, "description": "Drums only: tuning of the hit in semitones – the key stays the drum, it sounds higher or lower; omit = 0" } },
         "required": ["pitch", "startBeats", "lengthBeats", "velocity"] });
     let notes = json!({ "oneOf": [
         { "type": "array", "items": note },

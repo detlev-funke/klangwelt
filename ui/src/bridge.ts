@@ -109,7 +109,8 @@ export interface Backend {
   smoothNotes(trackId: number, clipId: number, indices: number[] | null, strength: SmoothStrength): Promise<SmoothResult>;
   createDemo(): Promise<Snapshot>;
   previewTrack(trackId: number, pattern: PreviewPattern): Promise<number>;
-  previewNote(trackId: number, midi: number): Promise<void>;
+  /** `tune`: drums' tuning of the hit in semitones. */
+  previewNote(trackId: number, midi: number, tune?: number): Promise<void>;
   describeSound(trackId: number): Promise<SoundReport>;
   /** Waveform of the track's test sound (sound window). */
   soundWave(trackId: number): Promise<WaveView>;
@@ -313,7 +314,7 @@ function coreBackend(link: CoreLink, platform: "desktop" | "web"): Backend {
     smoothNotes: (trackId, clipId, indices, strength) => call("smooth_notes", { trackId, clipId, indices, strength }),
     createDemo: () => call("create_demo"),
     previewTrack: (trackId, pattern) => call("preview_track", { trackId, pattern }),
-    previewNote: (trackId, midi) => call("preview_note", { trackId, midi }),
+    previewNote: (trackId, midi, tune = 0) => call("preview_note", { trackId, midi, tune }),
     describeSound: (trackId) => call("describe_sound", { trackId }),
     soundWave: (trackId) => call("sound_wave", { trackId }),
     soundField: (trackId, field, x, y, preset, merge, also) => call("sound_field", { trackId, field, x, y, preset, merge, also: also ?? [] }),

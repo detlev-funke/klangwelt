@@ -172,6 +172,8 @@ kw-tracks.tight .tracks-head .ic-alt { display: inline; }
 /* keyboard entry: small switch in the header of a piano roll, next to the piano – below it the length of new notes */
 .track-row .track-entry { display: none; flex-direction: column; align-items: flex-end; gap: 5px; }
 .track-row.notes .track-entry { display: flex; }
+.track-row .keys-mode[hidden] { display: none; }
+.track-row .keys-mode .seg-btn { padding: 0 8px; }
 .note-values { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 1px; padding: 2px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--panel-2); max-width: 100%; }
 .nv { height: 18px; min-width: 20px; padding: 0 3px; border: 0; border-radius: 5px; background: transparent; color: var(--muted); font: inherit; font-size: 10.5px; font-weight: 600; cursor: pointer; }
 .nv:hover:not(:disabled) { color: var(--text); background: rgba(255, 255, 255, .07); }

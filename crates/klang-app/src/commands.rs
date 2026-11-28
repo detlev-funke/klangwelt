@@ -340,8 +340,8 @@ pub fn call(st: &AppState, cmd: &str, args: &Value) -> CmdResult<String> {
             json(st.preview_track(Id(track_id), &pattern)?)
         }
         "preview_note" => {
-            let (track_id, midi) = args!(a; track_id: u64, midi: u8);
-            json(st.preview_note(Id(track_id), midi)?)
+            let (track_id, midi, tune) = args!(a; track_id: u64, midi: u8, tune: Option<f32>);
+            json(st.preview_note(Id(track_id), midi, tune.unwrap_or(0.0))?)
         }
         "preview_stop" => json(st.preview_stop()?),
         "describe_sound" => {

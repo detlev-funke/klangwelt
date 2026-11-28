@@ -808,6 +808,12 @@ pub fn transposes(inst: Option<&Instrument>) -> bool {
     kind_of(inst) != InstrumentKind::Drums || drums_pitched(inst)
 }
 
+/// Tuning the track's pitch gives every hit of a drum track in the drum kit (semitones):
+/// there the keys are the drums, so the track's pitch tunes them instead of moving them.
+pub fn kit_tune(inst: Option<&Instrument>, pitch_semitones: f32) -> f32 {
+    if transposes(inst) { 0.0 } else { pitch_semitones }
+}
+
 /// Value of a sound-shaping control (if missing, the instrument's default applies).
 fn shaping_value(inst: Option<&Instrument>, key: &str) -> f32 {
     let kind = kind_of(inst);
@@ -987,6 +993,7 @@ pub fn note_spec(n: &Note, spb: f32, shift: f32) -> NoteSpec {
         vibrato: n.vibrato,
         brightness: n.brightness,
         bend: n.bend,
+        tune: n.tune,
     }
 }
 
@@ -1383,10 +1390,14 @@ mod tests {
         let mut inst = default_instrument(InstrumentKind::Drums);
         assert!(!drums_pitched(Some(&inst)) && !drum_kit(Some(&inst)).pitched && !transposes(Some(&inst)));
         assert!(level(&inst) > 0.1, "{}", level(&inst));
+        // in the drum kit the track's pitch tunes the hits (it can't move them to other drums)
+        assert_eq!(kit_tune(Some(&inst), 5.0), 5.0);
+        assert_eq!(kit_tune(Some(&default_instrument(InstrumentKind::Bass)), 5.0), 0.0);
         // By pitch: the switch reaches the synthesis and the track transposes.
         inst.params.insert(KEYS_MODE.into(), 1.0);
         assert!(drums_pitched(Some(&inst)) && drum_kit(Some(&inst)).pitched && transposes(Some(&inst)));
         assert!(level(&inst) > 0.1);
+        assert_eq!(kit_tune(Some(&inst), 5.0), 0.0, "by pitch the track transposes instead");
         // The switch is a control of the drums (hidden: it has a switch of its own) and only theirs.
         let spec = spec(InstrumentKind::Drums);
         assert!(spec.params.iter().any(|p| p.key == KEYS_MODE && p.hidden && p.default == 0.0));

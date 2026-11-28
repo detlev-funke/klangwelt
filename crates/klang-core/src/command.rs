@@ -479,6 +479,9 @@ fn validate_notes(notes: &[Note]) -> Result<(), CoreError> {
         if !range(n.bend, -12.0, 12.0) {
             return invalid(tr!("Note {nr}: bend must be between −12 and +12 semitones", nr = nr));
         }
+        if !range(n.tune, -24.0, 24.0) {
+            return invalid(tr!("Note {nr}: tuning must be between −24 and +24 semitones", nr = nr));
+        }
     }
     Ok(())
 }

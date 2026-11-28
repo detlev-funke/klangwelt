@@ -362,6 +362,13 @@ pub fn render_hit(kit: &DrumKit, midi: u8, velocity: f32, sr: f32, seed: u32) ->
     })
 }
 
+/// Rate a hit tuned by `tune` semitones is generated at: like a sampler, the
+/// hit plays faster (higher and shorter) or slower – every part of every drum
+/// moves together, noise and filters included.
+pub fn tuned_rate(sr: f32, tune: f32) -> f32 {
+    if tune == 0.0 { sr } else { sr * 2f32.powf(-tune.clamp(-24.0, 24.0) / 12.0) }
+}
+
 /// A single note: the drum on its key or a tuned drum at its pitch (see [`voice_for`]).
 pub fn render_note(kit: &DrumKit, midi: f32, velocity: f32, sr: f32, seed: u32) -> Vec<f32> {
     let (key, k) = voice_for(kit, midi);
@@ -395,7 +402,7 @@ pub fn render_drums(notes: &[NoteSpec], total_secs: f32, sr: f32, kit: &DrumKit)
     for (i, n) in notes.iter().enumerate() {
         let (midi, mut k) = voice_for(kit, n.midi);
         brighten(&mut k, n.brightness);
-        let Some(mut hit) = render_hit(&k, midi, n.velocity, sr, i as u32 * 7919 + 31) else { continue };
+        let Some(mut hit) = render_hit(&k, midi, n.velocity, tuned_rate(sr, n.tune), i as u32 * 7919 + 31) else { continue };
         if midi == HAT_OPEN {
             if let Some(&next) = hat_times.iter().find(|&&t| t > n.start_secs + 1e-4) {
                 let keep = ((next - n.start_secs) * sr) as usize;
@@ -433,6 +440,27 @@ mod tests {
             let m = hit_pitches(&x, SR, &[0.0])[0].midi.expect("Grundton messbar");
             assert!((m - g).abs() < 1.0, "Grundton {g} → gemessen {m}");
         }
+    }
+
+    #[test]
+    fn a_tuned_hit_keeps_its_drum_and_moves_its_pitch() {
+        let kit = DrumKit::default();
+        let hit = |tune: f32| render_drums(&[NoteSpec { tune, ..NoteSpec::new(0.0, 0.2, KICK as f32, 1.0) }], 1.0, SR, &kit);
+        let pitch = |x: &[f32]| hit_pitches(x, SR, &[0.0])[0].midi.expect("fundamental measurable");
+        let plain = hit(0.0);
+        // untuned: exactly the kit's kick, bit for bit
+        let mut kick_only = kick(SR, &kit.kick, 1.0, 31);
+        kick_only.resize(plain.len(), 0.0);
+        assert_eq!(plain, kick_only);
+        for tune in [5.0f32, 12.0, -7.0] {
+            let m = pitch(&hit(tune));
+            assert!((m - (kit.kick.grundton + tune)).abs() < 1.0, "kick tuned {tune}: {m}");
+        }
+        // like a sampler: an octave up is half as long
+        let len = |x: &[f32]| x.iter().rposition(|v| v.abs() > 1e-4).unwrap_or(0);
+        let (a, b) = (len(&plain), len(&hit(12.0)));
+        assert!((b as f32 / a as f32 - 0.5).abs() < 0.05, "{a} → {b}");
+        assert_eq!(tuned_rate(SR, 0.0), SR);
     }
 
     #[test]

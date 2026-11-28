@@ -2,7 +2,8 @@
 // (drum kit), the switch "Keys: drum kit | pitch" in the Sound window plays
 // every key by pitch – heard through the real AudioWorklet and at the right
 // pitch in the exported WAV; the track shows what its keys play, the rhythm
-// window only offers drum tracks in the drum kit.
+// window only offers drum tracks in the drum kit. In the drum kit ↑ / ↓ tune the
+// selected hits (the drum stays), the track header carries the same keys switch.
 import { before, after } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
@@ -204,6 +205,100 @@ test("Sound window: “Keys” switches drum kit ↔ pitch – one undo step, th
   s = await ui();
   assert.equal(s.mode, "kit");
   assert.ok(s.view.low <= 36, `Ansicht nach Undo: ${JSON.stringify(s.view)}`);
+  assert.deepEqual(app.errors, []);
+});
+
+test("drum kit: ↑ / ↓ tune the selected hits – the drum stays, the export sounds higher", async () => {
+  // a kick per beat: bar 1 as in the kit, bar 2 tuned up an octave with the arrow keys
+  const id = await app.eval(async () => {
+    await T.st.act(T.backend.projectNew());
+    await T.st.run({ type: "addTrack", track: { id: 0, name: "Kick", kind: "instrument", instrument: { kind: "drums", preset: "standard", params: {} } } });
+    const t = T.st.snapshot.peek().project.tracks.at(-1);
+    if (t.view !== "notes") await T.st.run({ type: "setTrack", trackId: t.id, patch: { view: "notes" } });
+    const notes = [0, 1, 2, 3, 4, 5, 6, 7].map((b) => ({ pitch: 36, startBeats: b, lengthBeats: 0.5, velocity: 110 }));
+    await T.st.run({ type: "addClip", trackId: t.id, clip: { id: 0, name: "Kick", startBeats: 0, source: { type: "notes", lengthBeats: 8, notes } } });
+    await T.st.run({ type: "setProject", patch: { tempoBpm: 120 } });
+    T.st.showPanel("spuren");
+    const pr = await import("./pianoroll.js");
+    const c = T.st.snapshot.peek().project.tracks.at(-1).clips[0];
+    pr.noteSel.value = { trackId: t.id, clipId: c.id, keys: c.source.notes.filter((n) => n.startBeats >= 4).map(pr.noteKey) };
+    await T.sleep(200);
+    return t.id;
+  });
+  const hits = () => app.eval((id) => T.st.snapshot.peek().project.tracks.find((t) => t.id === id).clips[0].source.notes.map((n) => `${n.pitch}${n.tune ? (n.tune > 0 ? "+" : "") + n.tune : ""}`), id);
+  await app.key("ArrowUp", { code: "ArrowUp", vk: 38 });
+  assert.deepEqual(await hits(), ["36", "36", "36", "36", "36+1", "36+1", "36+1", "36+1"], "the key stays the kick, the hit is tuned");
+  assert.equal(await app.eval(() => T.st.snapshot.peek().undoLabel), "Trommelschläge stimmen (+1 Halbtöne)");
+  await app.key("ArrowDown", { code: "ArrowDown", vk: 40 });
+  await app.key("ArrowUp", { code: "ArrowUp", vk: 38, mods: 8 });
+  assert.deepEqual((await hits()).slice(4), ["36+12", "36+12", "36+12", "36+12"]);
+  assert.equal(await app.eval(() => T.st.snapshot.peek().undoLabel), "Trommelschläge eine Oktave höher");
+  // the selection stays on the tuned hits (their keys don't change)
+  assert.equal(await app.eval(async () => (await import("./pianoroll.js")).noteSel.peek()?.keys.length), 4);
+  const x = await exportWav("e2e-kick-tuned");
+  const f0 = 440 * 2 ** ((33 - 69) / 12); // the kit's kick (A1)
+  const plain = 1.0 * 48000; // a kick of bar 1
+  const tuned = 3.0 * 48000; // a kick of bar 2, an octave higher
+  assert.ok(energyAt(x, f0, plain) > 2 * energyAt(x, 2 * f0, plain), `plain: ${energyAt(x, f0, plain)} vs ${energyAt(x, 2 * f0, plain)}`);
+  assert.ok(energyAt(x, 2 * f0, tuned) > 2 * energyAt(x, f0, tuned), `tuned: ${energyAt(x, 2 * f0, tuned)} vs ${energyAt(x, f0, tuned)}`);
+  assert.deepEqual(app.errors, []);
+});
+
+test("track header and menu: the keys switch; by pitch ↑ transposes again, the menu offers “Tune” only in the drum kit", async () => {
+  const id = await melodyOnDrums([36, 38, 42, 46]);
+  await app.eval(async (id) => {
+    const t = T.st.snapshot.peek().project.tracks.find((x) => x.id === id);
+    if (t.view !== "notes") await T.st.run({ type: "setTrack", trackId: id, patch: { view: "notes" } });
+    T.st.showPanel("spuren");
+    await T.sleep(250);
+  }, id);
+  const row = `.track-row[data-track-id="${id}"]`;
+  const head = () => app.eval((row) => {
+    const box = document.querySelector(`${row} .keys-mode`);
+    return { hidden: box.hidden || box.offsetParent === null, on: box.querySelector(".on")?.textContent, stepper: document.querySelector(`${row} .stepper.pitch`).title };
+  }, row);
+  assert.deepEqual(await head(), { hidden: false, on: "Schlagzeug", stepper: "Stimmung aller Trommeln (Halbtöne) – die Trommeln bleiben" });
+  // the menu of the first hit (selected first): "Tune" instead of "Transpose", and the keys switch
+  const menu = async () => {
+    const p = await app.eval(async (id) => {
+      const pr = await import("./pianoroll.js");
+      const p = T.st.snapshot.peek().project;
+      const i = p.tracks.findIndex((t) => t.id === id);
+      const t = p.tracks[i];
+      const c = t.clips[0];
+      pr.noteSel.value = { trackId: id, clipId: c.id, keys: [pr.noteKey(c.source.notes[0])] };
+      const g = pr.geoFor(t);
+      const r = document.querySelector("kw-timeline canvas").getBoundingClientRect();
+      const v = T.st.viewport.peek();
+      const n = c.source.notes[0];
+      return { x: r.x + (n.startBeats + 0.2) * v.pxPerBeat - v.scrollX, y: r.y + T.st.RULER_H + pr.rowTops(p.tracks)[i] - v.scrollY + pr.laneY(g, n.pitch) + g.laneH / 2 };
+    }, id);
+    await app.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: p.x, y: p.y });
+    await app.send("Input.dispatchMouseEvent", { type: "mousePressed", x: p.x, y: p.y, button: "right", buttons: 2, clickCount: 1 });
+    await app.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: p.x, y: p.y, button: "right", buttons: 0, clickCount: 1 });
+    await app.waitFor(() => T.$(".ctx-menu"), { what: "Menü" });
+    return app.eval(() => T.$$(".ctx-menu [data-act]").map((e) => e.dataset.act));
+  };
+  let acts = await menu();
+  assert.ok(acts.includes("stimmen") && !acts.includes("transponieren") && acts.includes("tasten"), JSON.stringify(acts));
+  await app.key("Escape", { code: "Escape", vk: 27 });
+  await app.key("ArrowUp", { code: "ArrowUp", vk: 38 });
+  const first = () => app.eval((id) => T.st.snapshot.peek().project.tracks.find((t) => t.id === id).clips[0].source.notes[0], id);
+  assert.equal((await first()).tune, 1);
+  // ±0 in the menu resets the tuning
+  await menu();
+  await app.clickOn(".ctx-menu [data-act=stimmen-0]");
+  assert.equal((await first()).tune ?? 0, 0);
+  // the header switch: by pitch – one undo step, ↑ transposes the key again
+  await app.clickOn(`${row} .keys-mode [data-keys="1"]`);
+  await app.waitFor((id) => T.st.snapshot.peek().project.tracks.find((t) => t.id === id).instrument.params.tasten === 1, { what: "nach Tonhöhe" }, id);
+  assert.equal(await app.eval(() => T.st.snapshot.peek().undoLabel), "Schlagzeug-Tasten: nach Tonhöhe");
+  assert.equal((await head()).on, "Tonhöhe");
+  acts = await menu();
+  assert.ok(acts.includes("transponieren") && !acts.includes("stimmen"), JSON.stringify(acts));
+  await app.key("Escape", { code: "Escape", vk: 27 });
+  await app.key("ArrowUp", { code: "ArrowUp", vk: 38 });
+  assert.equal((await first()).pitch, 37);
   assert.deepEqual(app.errors, []);
 });
 

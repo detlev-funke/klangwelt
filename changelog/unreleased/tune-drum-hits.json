@@ -1,0 +1,22 @@
+{
+  "type": "changed",
+  "title": {
+    "en": "Tune drum hits instead of switching drums",
+    "de": "Trommelschläge stimmen statt Trommel wechseln",
+    "fr": "Accorder les coups de batterie au lieu de changer de fût",
+    "it": "Accordare i colpi di batteria invece di cambiare tamburo",
+    "es": "Afinar los golpes de batería en lugar de cambiar de tambor",
+    "nl": "Drumslagen stemmen in plaats van van trommel te wisselen",
+    "pl": "Strojenie uderzeń perkusji zamiast zmiany bębna"
+  },
+  "text": {
+    "en": "on a drum track ↑ / ↓ (and \"Tune\" in the menu of selected hits) now make a hit higher or lower – a kick drum stays a kick drum, and the hit shows its tuning. The track's pitch tunes all drums, the expression lane offers \"Tuning\", and the switch \"Drum kit | Pitch\" now sits right in the track header.",
+    "de": "In einer Schlagzeug-Spur machen ↑ / ↓ (und „Stimmen“ im Menü markierter Schläge) einen Schlag jetzt höher oder tiefer – eine Bassdrum bleibt eine Bassdrum, und der Schlag zeigt seine Stimmung. Die Tonhöhe der Spur stimmt alle Trommeln, die Ausdrucksspur bietet „Stimmung“, und der Schalter „Schlagzeug | Tonhöhe“ sitzt jetzt direkt im Spurkopf.",
+    "fr": "dans une piste de batterie, ↑ / ↓ (et « Accorder » dans le menu des coups sélectionnés) rendent désormais un coup plus haut ou plus bas – une grosse caisse reste une grosse caisse, et le coup affiche son accord. La hauteur de la piste accorde tous les fûts, la ligne d’expression propose « Accord », et le commutateur « Kit de batterie | Hauteur » se trouve maintenant dans l’en-tête de la piste.",
+    "it": "in una traccia di batteria ↑ / ↓ (e «Accorda» nel menu dei colpi selezionati) rendono ora un colpo più alto o più basso – una cassa resta una cassa, e il colpo mostra la sua accordatura. L’altezza della traccia accorda tutti i tamburi, la corsia dell’espressione offre «Accordatura», e l’interruttore «Kit di batteria | Altezza» ora si trova direttamente nell’intestazione della traccia.",
+    "es": "en una pista de batería, ↑ / ↓ (y «Afinar» en el menú de los golpes seleccionados) hacen ahora un golpe más agudo o más grave: un bombo sigue siendo un bombo, y el golpe muestra su afinación. La altura de la pista afina todos los tambores, la línea de expresión ofrece «Afinación» y el interruptor «Kit de batería | Altura» está ahora en la cabecera de la pista.",
+    "nl": "in een drumspoor maken ↑ / ↓ (en „Stemmen” in het menu van geselecteerde slagen) een slag nu hoger of lager – een basdrum blijft een basdrum, en de slag toont zijn stemming. De toonhoogte van het spoor stemt alle trommels, de expressiebaan biedt „Stemming”, en de schakelaar „Drumkit | Toonhoogte” zit nu direct in de spoorkop.",
+    "pl": "na ścieżce perkusji ↑ / ↓ (oraz „Strój” w menu zaznaczonych uderzeń) sprawiają teraz, że uderzenie brzmi wyżej lub niżej – stopa pozostaje stopą, a uderzenie pokazuje swoje strojenie. Wysokość ścieżki stroi wszystkie bębny, pas ekspresji oferuje „Strojenie”, a przełącznik „Zestaw perkusyjny | Wysokość” jest teraz bezpośrednio w nagłówku ścieżki."
+  },
+  "dev": "Note.tune (±24 st, drums only): drums::tuned_rate generates the hit at sr·2^(−tune/12) (live voice and render_drums alike); sound::kit_tune adds the track pitch in the drum kit; wire NOTE_FIELDS 13."
+}

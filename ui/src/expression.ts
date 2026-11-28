@@ -1,4 +1,4 @@
-// Expression of individual notes: velocity, vibrato, brightness, bend (glide)
+// Expression of individual notes: velocity, vibrato, brightness, bend (glide), tuning (drums)
 // and performance marks (dynamics, hairpins, accent, staccato, legato …).
 // The values live in the note itself (see klang_core::Note); here are
 // ranges, labels and the editing functions for the UI and the
@@ -8,7 +8,7 @@ import { t } from "./i18n.js";
 import { signal } from "./signals.js";
 import type { Note, Track } from "./types.js";
 
-export type ExprKey = "velocity" | "vibrato" | "brightness" | "bend";
+export type ExprKey = "velocity" | "vibrato" | "brightness" | "bend" | "tune";
 
 export interface ExprDef {
   key: ExprKey;
@@ -58,13 +58,18 @@ export const EXPRS: Record<ExprKey, ExprDef> = {
     min: -12, max: 12, neutral: 0, bipolar: true, step: 0.5,
     format: (v) => (Math.abs(v) < 0.05 ? t("off") : v < 0 ? t("{value} semitones from below", { value: signed(v, 1) }) : t("{value} semitones from above", { value: signed(v, 1) })),
   },
+  tune: {
+    key: "tune", label: t("Tuning"), hint: t("Drums: the hit sounds higher or lower – the drum stays"),
+    min: -24, max: 24, neutral: 0, bipolar: true, step: 1,
+    format: (v) => (Math.abs(v) < 0.5 ? t("as in the kit") : t("{value} semitones", { value: signed(v) })),
+  },
 };
 
 export const EXPR_ORDER: ExprKey[] = ["velocity", "vibrato", "brightness", "bend"];
 
 /** Which expression forms the instrument of a track supports. */
 export function exprKeysFor(t: Track | null | undefined): ExprKey[] {
-  if (t?.instrument?.kind === "drums") return ["velocity", "brightness"];
+  if (t?.instrument?.kind === "drums") return ["velocity", "tune", "brightness"];
   return EXPR_ORDER;
 }
 
@@ -219,7 +224,7 @@ export function applyMark(notes: Note[], idx: number[], mark: Mark): Note[] {
     }
     case "reset":
       for (const i of targets) {
-        const { vibrato: _v, brightness: _b, bend: _g, ...rest } = out[i]!;
+        const { vibrato: _v, brightness: _b, bend: _g, tune: _t, ...rest } = out[i]!;
         set(i, { ...rest, velocity: 100 });
       }
       break;

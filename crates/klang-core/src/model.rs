@@ -347,6 +347,11 @@ pub struct Note {
     /// into pitch (−12 … +12; negative = from below).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub bend: f32,
+    /// Drums: tuning of the hit in semitones (−24 … +24) – the key stays the
+    /// drum, the hit sounds higher or lower (and shorter or longer, like a
+    /// sampler). Other instruments ignore it.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub tune: f32,
 }
 
 fn is_zero(v: &f32) -> bool {

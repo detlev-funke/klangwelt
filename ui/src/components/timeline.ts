@@ -14,6 +14,7 @@ import { backend } from "../bridge.js";
 import {
   addTrack, analyzeSelected, convertAudio, deleteRange, deleteSelectedNotes, detectTempo, loadDemo, quantizeSelectedNotes, resetRowHeight, scaleSelectedNoteLengths, setSelectedNoteLengths,
   seekBeats, smoothClipNotes, smoothSelectedNotes, startRowResize, toggleRecord, transposeSelectedNotes, convertToVoices,
+  setDrumKeysMode, tuneSelectedHits,
 } from "../actions.js";
 import { smoothLabel, smoothTitle } from "../smoothing.js";
 import { type MenuEntry, openContextMenu } from "../ctxmenu.js";
@@ -1072,7 +1073,7 @@ class KwTimeline extends HTMLElement {
       const p = d.draft[d.grabbed]!.pitch;
       if (p !== d.lastPitch) {
         d.lastPitch = p;
-        void backend.previewNote(d.trackId, p).catch(() => {});
+        void backend.previewNote(d.trackId, p, d.draft[d.grabbed]!.tune ?? 0).catch(() => {});
       }
       this.#canvas.style.cursor = "grabbing";
     } else {
@@ -1207,7 +1208,7 @@ class KwTimeline extends HTMLElement {
         selection.value = { trackId: hit.track.id, clipId: clip.id };
       }
       const now = noteSel.peek();
-      if (now && now.clipId === clip.id && now.keys.length) add(this.#notesMenu(now.keys.length, p, hit.track.instrument?.kind === "drums"));
+      if (now && now.clipId === clip.id && now.keys.length) add(this.#notesMenu(now.keys.length, p, hit.track));
     }
     if (hit && clip?.source.type === "audio") {
       selection.value = { trackId: hit.track.id, clipId: clip.id };
@@ -1237,7 +1238,9 @@ class KwTimeline extends HTMLElement {
   }
 
   /** Menu for selected notes: align to bar (grid selectable), smooth, lengths, transpose, delete. */
-  #notesMenu(count: number, p: Project, drums: boolean): MenuEntry[] {
+  #notesMenu(count: number, p: Project, track: Track): MenuEntry[] {
+    const drums = track.instrument?.kind === "drums";
+    const kit = drumMode(track) === "kit";
     const unit = p.beatUnit || 4;
     const view = noteGrid(this.#ppb(), false) || 0.25;
     const chips = (lengths: boolean) => [
@@ -1281,7 +1284,7 @@ class KwTimeline extends HTMLElement {
           action: () => void scaleSelectedNoteLengths(f),
         })),
       },
-      {
+      ...(kit ? [this.#tuneRow()] : [{
         label: t("Transpose"),
         act: "transponieren",
         title: t("Shift in semitones – faster with ↑ / ↓ (Shift: octave)"),
@@ -1293,9 +1296,39 @@ class KwTimeline extends HTMLElement {
             : Number(d) > 0 ? t("One semitone up (↑)") : t("One semitone down (↓)"),
           action: () => void transposeSelectedNotes(Number(d)),
         })),
-      },
+      }]),
+      ...(drums ? [this.#keysModeRow(track)] : []),
       { label: t("Delete"), hint: t("Del"), act: "noten-loeschen", action: () => void deleteSelectedNotes() },
     ];
+  }
+
+  /** Drum kit: tune the selected hits – the drums stay (instead of transposing to other drums). */
+  #tuneRow(): MenuEntry {
+    return {
+      label: t("Tune"),
+      act: "stimmen",
+      title: t("Tune the hits higher or lower – the drum stays (↑ / ↓, Shift: octave). To play another drum, drag the hit to its key."),
+      chips: ([[-12, t("−Oct")], [-1, "−1"], [null, "±0"], [1, "+1"], [12, t("+Oct")]] as const).map(([d, label]) => ({
+        label,
+        act: d === null ? "stimmen-0" : `stimmen${d > 0 ? "+" : ""}${d}`,
+        title: d === null ? t("Back to the kit's tuning") : Math.abs(d) === 12 ? (d > 0 ? t("One octave higher (Shift+↑)") : t("One octave lower (Shift+↓)")) : d > 0 ? t("One semitone higher (↑)") : t("One semitone lower (↓)"),
+        action: () => void tuneSelectedHits(d),
+      })),
+    };
+  }
+
+  /** Drum track: how the keys play (the same switch as in the track header and the Sound window). */
+  #keysModeRow(track: Track): MenuEntry {
+    const pitched = drumMode(track) === "pitch";
+    return {
+      label: t("Keys"),
+      act: "tasten",
+      title: t("Drum kit: each drum key plays its drum, ↑ / ↓ tune the hits. Pitch: every key plays a tuned drum at its pitch, ↑ / ↓ transpose."),
+      chips: [
+        { label: t("Drum kit"), act: "tasten-kit", on: !pitched, action: () => void setDrumKeysMode(track.id, false) },
+        { label: t("Pitch"), act: "tasten-tonhoehe", on: pitched, action: () => void setDrumKeysMode(track.id, true) },
+      ],
+    };
   }
 
   /** Menu for an audio clip: convert to a melody or rhythm track, analysis, tempo, delete. */
@@ -2201,6 +2234,17 @@ class KwTimeline extends HTMLElement {
         if (nw > 14) {
           ctx.fillStyle = "rgba(13,15,20,0.45)";
           ctx.fillRect(nx + nw - 3, ny + 2, 1.5, LANE_H - 4);
+        }
+        // tuned drum hit: its tuning beside it ("+3")
+        const tune = n.tune ?? 0;
+        if (tune && LANE_H >= 7) {
+          const label = `${tune > 0 ? "+" : "−"}${Math.abs(tune)}`;
+          ctx.font = `600 ${Math.min(10, Math.max(8, LANE_H - 2))}px 'Segoe UI', system-ui, sans-serif`;
+          ctx.textBaseline = "middle";
+          const tw = ctx.measureText(label).width;
+          const inside = nw >= tw + 6;
+          ctx.fillStyle = inside ? "rgba(13,15,20,0.85)" : rgba(track.color, 0.95);
+          ctx.fillText(label, inside ? nx + 3 : nx + nw + 3, ny + nh / 2 + 1);
         }
       });
     } else {

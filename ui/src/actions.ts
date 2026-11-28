@@ -4,7 +4,8 @@ import { backend } from "./bridge.js";
 import {
   act, analysis, errorText, findClip, holdLive, liveRecording, notify, project, rangeFocus, run, selection, showPanel, snapshot, status, viewport,
 } from "./store.js";
-import { heightDraft, heightLimits, noteKey, noteSel, rowHeight } from "./pianoroll.js";
+import { KEYS_MODE, drumMode, heightDraft, heightLimits, noteKey, noteSel, refitPitch, rowHeight } from "./pianoroll.js";
+import { withExpr } from "./expression.js";
 import { playheadMoved } from "./noteinput.js";
 import { clipSpan, gridLabel, rangeLabel } from "./editmath.js";
 import { language, plural, t } from "./i18n.js";
@@ -78,10 +79,14 @@ export function deleteSelectedNotes(): boolean {
   return true;
 }
 
-/** Moves selected notes by `delta` semitones (↑/↓, with Shift an octave) – one undo step per press. */
+/**
+ * Moves selected notes by `delta` semitones (↑/↓, with Shift an octave) – one undo step per press.
+ * On a drum track in the drum kit the key is the drum: there it tunes the hits instead.
+ */
 export function transposeSelectedNotes(delta: number): boolean {
   const s = selectedNotesClip();
   if (!s) return false;
+  if (drumMode(project()?.tracks.find((x) => x.id === s.trackId)) === "kit") return tuneSelectedHits(delta);
   const moved: Note[] = [];
   const notes = s.notes.map((n) => {
     if (!s.keys.has(noteKey(n))) return n;
@@ -96,6 +101,37 @@ export function transposeSelectedNotes(delta: number): boolean {
     : t("Transpose notes ({delta} semitones)", { delta: `${delta > 0 ? "+" : "−"}${Math.abs(delta)}` });
   void run({ type: "batch", label, commands: [{ type: "setClipNotes", trackId: s.trackId, clipId: s.clipId, notes }] });
   return true;
+}
+
+/** Tunes selected drum hits by `delta` semitones (null: back to the kit's tuning) – the drums stay. */
+export function tuneSelectedHits(delta: number | null): boolean {
+  const s = selectedNotesClip();
+  if (!s) return false;
+  const tuned: Note[] = [];
+  const notes = s.notes.map((n) => {
+    if (!s.keys.has(noteKey(n))) return n;
+    const m = withExpr(n, "tune", delta === null ? 0 : (n.tune ?? 0) + delta);
+    tuned.push(m);
+    return m;
+  });
+  if (tuned[0]) void backend.previewNote(s.trackId, tuned[0].pitch, tuned[0].tune ?? 0).catch(() => {});
+  const label = delta === null
+    ? t("Drum hits back to the kit's tuning")
+    : Math.abs(delta) === 12
+      ? delta > 0 ? t("Drum hits an octave higher") : t("Drum hits an octave lower")
+      : t("Tune drum hits ({delta} semitones)", { delta: `${delta > 0 ? "+" : "−"}${Math.abs(delta)}` });
+  void run({ type: "batch", label, commands: [{ type: "setClipNotes", trackId: s.trackId, clipId: s.clipId, notes }] });
+  return true;
+}
+
+/** Drum track: how the keys play – the drum kit (each drum key its drum) or by pitch. One undo step. */
+export async function setDrumKeysMode(trackId: number, pitched: boolean): Promise<boolean> {
+  const inst = project()?.tracks.find((x) => x.id === trackId)?.instrument;
+  if (!inst || inst.kind !== "drums" || (drumMode(project()?.tracks.find((x) => x.id === trackId)) === "pitch") === pitched) return false;
+  const label = pitched ? t("Drum keys: by pitch") : t("Drum keys: drum kit");
+  const ok = await run({ type: "batch", label, commands: [{ type: "setTrack", trackId, patch: { instrument: { ...inst, params: { ...inst.params, [KEYS_MODE]: pitched ? 1 : 0 } } } }] });
+  if (ok) refitPitch(trackId);
+  return ok;
 }
 
 /** Aligns selected notes to the grid (`grid` in beats); with `lengths` the ends too. */

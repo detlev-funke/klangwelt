@@ -865,8 +865,9 @@ default layout.
 
 ### Expression of individual notes
 * `klang_core::Note` carries `velocity`, `vibrato` (semitones 0–1), `brightness`
-  (−1…+1) and `bend` (−12…+12 semitones of slide-in); neutral values are
-  omitted from the JSON. `setClipNotes` checks the limits.
+  (−1…+1), `bend` (−12…+12 semitones of slide-in) and, for drums, `tune`
+  (−24…+24 semitones); neutral values are omitted from the JSON. `setClipNotes`
+  checks the limits.
 * `klang_dsp::synth::NoteSpec::pitch_offset(t)` returns the pitch curve
   (slide-in with a soft landing, 5.5 Hz vibrato with delayed onset).
   The plucker reads its delay line with a variable length
@@ -1247,6 +1248,13 @@ recording.
     snare from C5 – by retuning the kit's fundamental for that one note.
     Drum keys of the drum kit keep the kit untouched (bit for bit, tested);
     live voices and the offline render share `voice_for`.
+    A hit's `tune` (and, in the drum kit, the track's pitch – `sound::kit_tune`) tunes it
+    like a sampler: the hit is generated at `drums::tuned_rate` (sr · 2^(−tune/12)) and
+    played at the output rate, so every part of the drum – fundamental, noise, filters,
+    decay – moves together; the key stays the drum. In the UI ↑ / ↓ and the menu's
+    "Tune" change `tune` on drum-kit tracks (`tuneSelectedHits`) instead of moving hits
+    to other drums; the track header (`.keys-mode`), the hits' menu and the Sound window
+    carry the keys switch (drum kit ↔ pitch), and the expression lane offers "Tuning".
   * **Bass** (`klang_dsp::bass`): PolyBLEP saw/square, TPT low-pass with
     envelope, sub-octave, saturation, monophonic glide on tied notes.
   * **Organ** (`klang_dsp::keys::organ_note`): additive. The partials of the

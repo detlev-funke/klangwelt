@@ -1,4 +1,4 @@
-import { addTrack, convertAudio, resetRowHeight, startRowResize } from "../actions.js";
+import { addTrack, convertAudio, resetRowHeight, setDrumKeysMode, startRowResize } from "../actions.js";
 import { audioDrag } from "../filedrop.js";
 import { backend } from "../bridge.js";
 import { fitCanvas, h, icon, noteName, setRange } from "../dom.js";
@@ -259,6 +259,9 @@ class TrackRow {
   #exprHint: HTMLElement;
   #entryBtn: HTMLButtonElement;
   #values: NoteValuePicker;
+  /** Drum track: how the keys play – drum kit or pitch (also in the Sound window). */
+  #keysMode: HTMLElement;
+  #stepper: HTMLElement;
 
   constructor(readonly id: number) {
     const set = (patch: object, merge = false) => run({ type: "setTrack", trackId: this.id, patch }, merge);
@@ -292,7 +295,7 @@ class TrackRow {
       const v = Math.max(-24, Math.min(24, Math.round(this.#track.pitchSemitones) + d));
       void set({ pitchSemitones: v });
     };
-    const stepper = h(
+    const stepper = this.#stepper = h(
       "div",
       { class: "stepper pitch", title: t("Pitch (semitones) – tempo stays the same") },
       h("button", { title: t("One semitone down"), onclick: () => pitch(-1) }, "−"),
@@ -368,6 +371,15 @@ class TrackRow {
     this.#entryBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
     // Length of new notes, right next to the piano
     this.#values = noteValuePicker();
+    this.#keysMode = h("div", { class: "seg mini keys-mode", role: "group", "aria-label": t("Keys"), "data-help": "tasten" },
+      ...([[false, t("Drum kit"), t("Each drum key plays its drum – ↑ / ↓ tune the selected hits, the drum stays")],
+        [true, t("Pitch"), t("Every key plays a tuned drum at its pitch – for melodies and bass lines; ↑ / ↓ transpose")]] as const).map(([pitched, label, title]) => {
+        const b = h("button", { class: "seg-btn", title }, label);
+        b.dataset.keys = pitched ? "1" : "0";
+        b.addEventListener("click", () => void setDrumKeysMode(this.id, pitched));
+        return b;
+      }));
+    this.#keysMode.addEventListener("pointerdown", (e) => e.stopPropagation());
 
     // Splitter at the bottom edge: drag a row larger/smaller individually, double-click = default height.
     const splitter = h("div", { class: "splitter", title: t("Drag: change track height · Double-click: default height") });
@@ -430,7 +442,7 @@ class TrackRow {
           h("div", { class: "knob pan" }, h("span", {}, t("Pan"), this.#panVal), this.#pan),
           stepper,
         ),
-        h("div", { class: "track-entry" }, this.#entryBtn, this.#values.el, this.#values.compact),
+        h("div", { class: "track-entry" }, this.#keysMode, this.#entryBtn, this.#values.el, this.#values.compact),
       ),
       this.#keys,
       this.#rhythm,
@@ -491,6 +503,11 @@ class TrackRow {
     this.#entryBtn.classList.toggle("on", typing);
     this.#entryBtn.setAttribute("aria-checked", String(typing));
     if (canExpr) this.#values.update();
+    const drumKeys = canExpr ? drumMode(track) : null;
+    this.#keysMode.hidden = !drumKeys;
+    const kitTitle = drumMode(track) === "kit" ? t("Tuning of all drums (semitones) – the drums stay") : t("Pitch (semitones) – tempo stays the same");
+    if (this.#stepper.title !== kitTitle) this.#stepper.title = kitTitle;
+    for (const b of this.#keysMode.children) b.classList.toggle("on", (b as HTMLElement).dataset.keys === (drumKeys === "pitch" ? "1" : "0"));
     const exprOn = canExpr && exprShown(track);
     this.#exprBtn.classList.toggle("on", exprOn);
     this.#exprBtn.title = exprOn ? t("Hide expression lane") : t("Show expression lane (velocity, vibrato, brightness, bend per note)");

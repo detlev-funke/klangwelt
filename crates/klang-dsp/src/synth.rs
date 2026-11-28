@@ -345,6 +345,9 @@ pub struct NoteSpec {
     pub brightness: f32,
     /// Scoop-in: start offset in semitones, glides to the note (−12…+12).
     pub bend: f32,
+    /// Drums: tuning of the hit in semitones (see [`crate::drums::tuned_rate`]);
+    /// other instruments ignore it.
+    pub tune: f32,
 }
 
 impl NoteSpec {

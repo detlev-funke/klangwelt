@@ -751,6 +751,11 @@ mod tests {
         assert!(validate_test(&[Note { vibrato: 1.5, ..note(60, 0.0, 1.0) }]).is_err());
         assert!(validate_test(&[Note { bend: -13.0, ..note(60, 0.0, 1.0) }]).is_err());
         assert!(validate_test(&[Note { brightness: 0.5, ..note(60, 0.0, 1.0) }]).is_ok());
+        // drum tuning: in the JSON only when set, ±24 semitones
+        assert!(plain.get("tune").is_none());
+        assert_eq!(serde_json::to_value(Note { tune: -3.0, ..note(36, 0.0, 0.25) }).unwrap()["tune"], -3.0);
+        assert!(validate_test(&[Note { tune: 12.0, ..note(36, 0.0, 0.25) }]).is_ok());
+        assert!(validate_test(&[Note { tune: 25.0, ..note(36, 0.0, 0.25) }]).is_err());
     }
 
     fn validate_test(notes: &[Note]) -> Result<(), crate::CoreError> {

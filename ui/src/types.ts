@@ -14,6 +14,8 @@ export interface Note {
   brightness?: number;
   /** Glide-in in semitones −12…+12 (missing = 0). */
   bend?: number;
+  /** Drums: tuning of the hit in semitones −24…+24 – the key stays the drum (missing = 0). */
+  tune?: number;
 }
 
 export type ClipSource =

@@ -301,12 +301,14 @@ pub struct LiveNote {
     pub vibrato: f32,
     pub brightness: f32,
     pub bend: f32,
+    /// Drums: tuning of the hit in semitones.
+    pub tune: f32,
     pub plan: Plan,
 }
 
 impl LiveNote {
     pub fn new(start: f64, len: f64, midi: f32, velocity: f32) -> Self {
-        Self { start, len, midi, velocity, vibrato: 0.0, brightness: 0.0, bend: 0.0, plan: Plan::default() }
+        Self { start, len, midi, velocity, vibrato: 0.0, brightness: 0.0, bend: 0.0, tune: 0.0, plan: Plan::default() }
     }
 
     /// The note to play at `spb` seconds per beat.
@@ -319,6 +321,7 @@ impl LiveNote {
             vibrato: self.vibrato,
             brightness: self.brightness,
             bend: self.bend,
+            tune: self.tune,
         }
     }
 }
@@ -1125,7 +1128,9 @@ enum Piece {
 const CYMBAL_PARTIALS: [f32; 6] = [205.3, 304.4, 369.6, 522.7, 540.0, 800.0];
 
 impl Drum {
-    fn start(kit: &DrumKit, n: &NoteSpec, sr: f32, seed: u32, cut_secs: f32) -> Drum {
+    fn start(kit: &DrumKit, n: &NoteSpec, out_sr: f32, seed: u32, cut_secs: f32) -> Drum {
+        // a tuned hit is generated at another rate and played at the output rate (like a sampler)
+        let sr = drums::tuned_rate(out_sr, n.tune);
         // the drum on the key, or a tuned drum at the note's pitch
         let (midi, mut k) = drums::voice_for(kit, n.midi);
         drums::brighten(&mut k, n.brightness);
@@ -1224,7 +1229,7 @@ impl Drum {
             }
             _ => (Piece::None, 0),
         };
-        let choke = (midi == drums::HAT_OPEN && cut_secs.is_finite()).then(|| ((cut_secs * sr) as usize, (0.008 * sr) as usize));
+        let choke = (midi == drums::HAT_OPEN && cut_secs.is_finite()).then(|| ((cut_secs * out_sr) as usize, (0.008 * out_sr) as usize));
         Drum { piece, n: n_len, velocity: n.velocity, choke, sr }
     }
 
@@ -1793,6 +1798,9 @@ mod tests {
         let kit = DrumKit::default();
         let beat = beat();
         assert!(max_diff(&render_mono(&Patch::Drums(kit), &beat, 3.0, SR, 0.5), &drums::render_drums(&beat, 3.0, SR, &kit)) < 1e-6);
+        // tuned hits (an open hi-hat choked by the next one among them)
+        let tuned: Vec<NoteSpec> = beat.iter().enumerate().map(|(k, n)| NoteSpec { tune: [0.0, 7.0, -5.0, 12.0][k % 4], ..*n }).collect();
+        assert!(max_diff(&render_mono(&Patch::Drums(kit), &tuned, 3.0, SR, 0.5), &drums::render_drums(&tuned, 3.0, SR, &kit)) < 1e-6, "tuned drums");
         // tuned drums: a melody across all three zones (also on drum keys and between them), in both modes
         let tune: Vec<NoteSpec> = [30.0f32, 38.0, 42.0, 46.0, 49.0, 55.0, 60.0, 64.5, 70.0, 74.0, 79.0]
             .iter()

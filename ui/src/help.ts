@@ -292,6 +292,18 @@ const ENTRIES: Entry[] = [
 
   // ------------------------------------------------ Context menu
   {
+    sel: "[data-help=tasten]",
+    topic: {
+      title: t("Keys of a drum track"),
+      text: [
+        t("**Drum kit**: each drum key plays its drum (C2 kick drum, D2 snare, F♯2 hi-hat …). ↑ / ↓ tune the selected hits – a kick drum stays a kick drum, just higher or lower; the hit shows its tuning (+3). To play another drum, drag the hit to its key."),
+        t("**Pitch**: every key plays a tuned drum at its pitch (kick drum below C3, tom up to B4, snare from C5) – for melodies and bass lines on drums; ↑ / ↓ transpose."),
+        t("The same switch is in the Sound window and in the menu of selected hits (right-click)."),
+      ],
+      keys: [["↑ / ↓", t("tune (drum kit) or transpose (pitch)")], [t("Shift+↑ / ↓"), t("an octave")]],
+    },
+  },
+  {
     sel: "[data-help=notenlaenge]",
     topic: {
       title: t("Length of new notes"),

@@ -1,8 +1,17 @@
 //! Wind instruments: brass (trumpet, flugelhorn, trombone, horn, tuba) and
-//! woodwinds (flute, clarinet, oboe, saxophone, bassoon) – as physical models.
+//! woodwinds (flute, clarinet, oboe, saxophone, bassoon).
 //!
-//! Each note is a bore (digital waveguide: a delay line with losses and a
-//! reflection) driven by what excites it:
+//! [`WindVoice`] is one note. It is the blown voice of [`crate::blown`], played from what
+//! was measured on recordings of the instruments ([`crate::voicing`]); [`voiced`] turns the
+//! controls ([`WindParams`]) into the instrument and the way it is played. The voice takes
+//! its tube from an arena slot (no allocation in the audio thread) and clears it when it
+//! starts; the live mixer and [`render_wind`] use it alike, so playback and export sound
+//! the same sample for sample.
+//!
+//! Below that, the voices that were there before – kept to compare with by ear
+//! ([`render_bore`]), nothing plays through them any more. They are physical models: each
+//! note a bore (digital waveguide: a delay line with losses and a reflection) driven by
+//! what excites it:
 //! * **brass** – buzzing lips: a resonance tuned near the note opens and closes
 //!   the air flow with the pressure difference between mouth and bore,
 //! * **clarinet** – a reed on a cylindrical bore (odd partials),
@@ -10,21 +19,13 @@
 //!   with all partials (the same valve as the lips, without their scoop),
 //!   coloured by the instrument's formants (oboe high and nasal … bassoon low),
 //! * **flute** – an air jet against an edge: a jet delay and a cubic jet.
-//!
-//! The waveform comes out of the interplay, as with the real instrument: soft
-//! notes are round, loud ones richer, the attack builds up from the breath,
-//! noise rides on the air. On top: breath noise, a slow random drift of the
-//! pitch, vibrato after the attack, a mute for brass.
-//!
-//! [`WindVoice`] is one note. It takes its delay lines from an arena slot
-//! (no allocation in the audio thread) and clears them when it starts; the
-//! live mixer and [`render_wind`] use it alike, so playback and export sound
-//! the same sample for sample.
 
 use crate::bass::Svf;
+use crate::blown::{phrases, BlownVoice, Phrase, Touch};
 use crate::live::arena_len;
 use crate::notes::midi_to_hz;
 use crate::synth::{Biquad, NoteSpec, Rng};
+use crate::voicing::{self, Voicing};
 use std::f32::consts::PI;
 
 /// Sound of a wind instrument; all values 0…1.
@@ -57,7 +58,7 @@ impl Default for WindParams {
 }
 
 /// Longest time a note sounds after its end (seconds).
-pub const RELEASE_MAX: f32 = 0.25;
+pub const RELEASE_MAX: f32 = crate::blown::RELEASE;
 
 /// The lips' resonance: quality and gain for steady pressure.
 const LIP_Q: f32 = 4.0;
@@ -146,8 +147,8 @@ fn one_pole_delay(pole: f32, hz: f32, sr: f32) -> f32 {
     (pole * w.sin()).atan2(1.0 - pole * w.cos()) / w
 }
 
-/// One blown note.
-pub struct WindVoice {
+/// One note of the waveguide voices (see the module).
+struct BoreVoice {
     model: Model,
     note: NoteSpec,
     modulated: bool,
@@ -229,10 +230,10 @@ pub struct WindVoice {
     out_r: f32,
 }
 
-impl WindVoice {
+impl BoreVoice {
     /// Starts note `n` (seed: its noise and vibrato phase); `arena`: a slot of
     /// [`arena_len`] floats for the delay lines (cleared here).
-    pub fn start(n: &NoteSpec, sr: f32, p: &WindParams, seed: u32, arena: &mut [f32]) -> WindVoice {
+    pub fn start(n: &NoteSpec, sr: f32, p: &WindParams, seed: u32, arena: &mut [f32]) -> BoreVoice {
         let c = |v: f32| v.clamp(0.0, 1.0);
         let (ansatz, koerper, hell, blow) = (c(p.ansatz), c(p.koerper), c(p.helligkeit), c(p.schmettern));
         let model = model_of(p);
@@ -251,7 +252,7 @@ impl WindVoice {
             Model::Jet => (0.03 + 0.06 * (1.0 - ansatz), 0.06),
             _ => (0.018 + 0.06 * (1.0 - ansatz) + 0.03 * koerper, 0.05 + 0.08 * koerper),
         };
-        let mut v = WindVoice {
+        let mut v = BoreVoice {
             model,
             note: *n,
             modulated: n.modulated(),
@@ -416,7 +417,7 @@ impl WindVoice {
         rise * fall
     }
 
-    /// Sample `i` of the note (from its start); `a`: the arena slot given to [`WindVoice::start`].
+    /// Sample `i` of the note (from its start); `a`: the arena slot given to [`BoreVoice::start`].
     #[inline]
     pub fn sample(&mut self, i: usize, a: &mut [f32]) -> f32 {
         let sr = self.sr;
@@ -569,8 +570,74 @@ impl WindVoice {
     }
 }
 
-/// Renders wind notes (each note a voice; polyphonic – a section plays chords too).
+/// The measured instrument the controls stand for, and how it is played: brass blends by
+/// size (trumpet … tuba), woodwinds by size, breath and how hollow (flute, oboe, clarinet,
+/// saxophone, bassoon). Brightness, blare, response and breath count from where the
+/// instrument's starting point in the Sound window has them – there it is as measured.
+pub fn voiced(p: &WindParams) -> (Voicing, Touch) {
+    let c = |v: f32| v.clamp(0.0, 1.0);
+    let v = if p.brass { voicing::brass(c(p.koerper)) } else { voicing::woodwind(c(p.koerper), c(p.luft), c(p.hohl)) };
+    let touch = Touch {
+        bright: c(0.5 + c(p.helligkeit) - v.at[0]),
+        blare: c(0.6 + c(p.schmettern) - v.at[1]),
+        crisp: c(0.6 + c(p.ansatz) - v.at[2]),
+        air: (1.0 + 8.0 * (c(p.luft) - v.at[3])).clamp(0.0, 6.0),
+        vibrato: c(p.vibrato),
+        mute: if p.brass { c(p.daempfer) } else { 0.0 },
+        // brass can be made hollow; with the woodwinds the control leads to the clarinet
+        hollow: if p.brass { c((p.hohl - 0.15) / 0.85) } else { 0.0 },
+        alive: 0.5,
+    };
+    (v, touch)
+}
+
+/// One blown note: the measured voice ([`crate::blown`]); the waveguide voice it replaced
+/// is still here to compare with ([`render_bore`]).
+pub struct WindVoice(BlownVoice);
+
+impl WindVoice {
+    /// Starts note `n` (seed: its noise and wander); `ph`: its neighbours; `arena`: a slot of
+    /// [`arena_len`] floats for the tube (cleared here as far as it is used).
+    pub fn start(n: &NoteSpec, sr: f32, p: &WindParams, ph: &Phrase, seed: u32, arena: &mut [f32]) -> WindVoice {
+        let (v, touch) = voiced(p);
+        WindVoice(BlownVoice::start(n, sr, &v, &touch, ph, seed, arena))
+    }
+
+    /// Samples until the note has died away.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Sample `i` of the note (from its start); `a`: the arena slot given to [`WindVoice::start`].
+    #[inline]
+    pub fn sample(&mut self, i: usize, a: &mut [f32]) -> f32 {
+        self.0.sample(i, a)
+    }
+}
+
+/// Renders wind notes (each note a voice, led by its neighbours; polyphonic – a section
+/// plays chords too).
 pub fn render_wind(notes: &[NoteSpec], total_secs: f32, sr: f32, p: &WindParams) -> Vec<f32> {
+    let mut out = vec![0f32; ((total_secs.max(0.0) + RELEASE_MAX + 0.05) * sr) as usize];
+    let around = phrases(&notes.iter().map(|n| (n.start_secs, n.dur_secs, n.midi)).collect::<Vec<_>>());
+    let mut arena = vec![0f32; arena_len(sr)];
+    for (k, n) in notes.iter().enumerate() {
+        let start = (n.start_secs.max(0.0) * sr) as usize;
+        if start >= out.len() {
+            continue;
+        }
+        let mut v = WindVoice::start(n, sr, p, &around[k], k as u32 * 7919 + 31, &mut arena);
+        let len = v.len().min(out.len() - start);
+        for (i, o) in out[start..start + len].iter_mut().enumerate() {
+            *o += v.sample(i, &mut arena);
+        }
+    }
+    out
+}
+
+/// Renders wind notes with the waveguide voices that were there before the measured ones
+/// (for comparisons by ear; nothing plays through them any more).
+pub fn render_bore(notes: &[NoteSpec], total_secs: f32, sr: f32, p: &WindParams) -> Vec<f32> {
     let mut out = vec![0f32; ((total_secs.max(0.0) + RELEASE_MAX + 0.05) * sr) as usize];
     let mut arena = vec![0f32; arena_len(sr)];
     for (k, n) in notes.iter().enumerate() {
@@ -578,7 +645,7 @@ pub fn render_wind(notes: &[NoteSpec], total_secs: f32, sr: f32, p: &WindParams)
         if start >= out.len() {
             continue;
         }
-        let mut v = WindVoice::start(n, sr, p, k as u32 * 7919 + 31, &mut arena);
+        let mut v = BoreVoice::start(n, sr, p, k as u32 * 7919 + 31, &mut arena);
         let len = v.len().min(out.len() - start);
         for (i, o) in out[start..start + len].iter_mut().enumerate() {
             *o += v.sample(i, &mut arena);

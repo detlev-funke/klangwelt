@@ -31,9 +31,10 @@ pub mod poly;
 pub mod stretch;
 pub mod synth;
 pub mod tracker;
-pub mod trumpet;
+pub mod blown;
+pub mod voicing;
 #[cfg(test)]
-mod trumpet_lab;
+mod blown_lab;
 pub mod util;
 pub mod wind;
 

@@ -1,40 +1,43 @@
-//! A trumpet from what has been measured on real ones, sounding through its tube.
+//! A blown instrument from what has been measured on real ones – brass and woodwinds.
 //!
 //! **The tone.** A sum of partials, all in step (one pressure pulse per period, as with the
-//! real instrument). Their amplitudes follow what real trumpets show – measured with
-//! `trumpet_lab` on recorded notes at pp, mf and ff over the whole range, and in line with
-//! the literature (Luce & Clark 1967, Risset & Mathews 1969, Fletcher & Tarnopolsky 1999,
-//! Horner & Beauchamp 1995, Dannenberg & Derenyi 1998):
-//! * all notes share **one envelope** over the frequency: weak lows, rising to a peak near
-//!   1.3 kHz ([`ENVELOPE`]);
-//! * above the peak the partials fall in a straight line of **decibels per kilohertz**, and
-//!   how steep depends on how loud the note is and how high: softly 15 dB per kHz, blown
-//!   hard 5; an octave up a sixth less;
+//! real instruments). Their amplitudes follow what recordings show – measured with
+//! `blown_lab` on about 900 notes at pp, mf and ff, and in line with the literature (Luce &
+//! Clark 1967, Risset & Mathews 1969, Fletcher & Tarnopolsky 1999, Horner & Beauchamp 1995,
+//! Dannenberg & Derenyi 1998):
+//! * all notes of an instrument share **one envelope** over the frequency (a trumpet: weak
+//!   lows, a peak near 1.3 kHz; an oboe or a bassoon: their formants) – the instrument's
+//!   [`Voicing`];
+//! * above the envelope's knee the partials fall in a straight line of **decibels per
+//!   kilohertz**, and how steep depends on how loud the note is and how high (a trumpet:
+//!   softly 15 dB per kHz, blown hard 5; an octave up a sixth less);
 //! * the spectrum follows the loudness **of the moment** – it opens in the attack (the lows
 //!   first), follows every swell and closes at the end;
+//! * a clarinet's even partials are missing down low, a flute's fundamental stands out;
 //! * no two notes have quite the same colour (a few dB up or down per partial), and every
-//!   lip cycle is a little different from the last (a grain on the tone itself, which is
-//!   all the noise a trumpet has up high).
+//!   cycle is a little different from the last (a grain on the tone itself, which is all
+//!   the noise brass has up high); a flute has its breath beside the tone.
 //!
 //! **The player.** The loudness has the shape players give a note: a fast rise (an accent
 //! overshoots), long notes bloom, tongued ones taper, the last one of a phrase fades. The
-//! pitch starts flat and settles (the lower the note, the more); pitch, loudness and
-//! brightness never stand still. How the notes follow one another decides how they begin
-//! and end ([`Phrase`]): the first note of a phrase is tongued out of silence, a note right
-//! after another one is tongued softly without a gap, notes that overlap are slurred.
+//! pitch starts off and settles; pitch, loudness and brightness never stand still. How the
+//! notes follow one another decides how they begin and end ([`Phrase`]): the first note of
+//! a phrase is tongued out of silence, a note right after another one is tongued softly
+//! without a gap, notes that overlap are slurred.
 //!
-//! **The tube.** The partials do not go straight out: they pass a delay line as long as the
-//! instrument is for that note (the valves and the mode the lips pick), with the bell at its
-//! end, which throws the lows back and lets the highs out. Held, the tube changes nothing
-//! (the partials sit on its resonances and it is taken out of their levels again); but
-//! everything that moves gets its shape from it: the attack builds up round trip by round
-//! trip, a slur flips from one resonance to the next with a dip in between, a note that
-//! ends rings out.
+//! **The tube** (brass). The partials do not go straight out: they pass a delay line as long
+//! as the instrument is for that note (the valves and the mode the lips pick), with the bell
+//! at its end, which throws the lows back and lets the highs out. Held, the tube changes
+//! nothing (the partials sit on its resonances and it is taken out of their levels again);
+//! but everything that moves gets its shape from it: the attack builds up round trip by
+//! round trip, a slur flips from one resonance to the next with a dip in between, a note
+//! that ends rings out.
 //!
 //! No allocation: the partials are fixed arrays, the tube lives in an arena slot.
 
 use crate::notes::midi_to_hz;
 use crate::synth::{NoteSpec, Rng};
+use crate::voicing::Voicing;
 use std::f32::consts::PI;
 
 /// Most partials a note has (fewer up high: none above 0.45 × the sample rate).
@@ -42,75 +45,18 @@ const PARTIALS: usize = 64;
 /// Samples between two steps of the slow things (loudness, pitch, partial amplitudes).
 const CTRL: usize = 16;
 /// Longest time a note sounds after its end (seconds).
-pub const RELEASE: f32 = 0.25;
-/// The open trumpet's lowest resonance (B♭2); the tube resonates at its multiples.
-const PEDAL_HZ: f32 = 116.54;
+pub const RELEASE: f32 = 0.4;
 /// The pulse spread over the period: the lows leave the bell this much later than the highs
 /// (seconds), and where that ends (Hz).
 const SPREAD_SECS: f32 = 0.0011;
 const SPREAD_HZ: f32 = 1000.0;
-/// Loudness (RMS) of a held C5 at full velocity.
+/// Loudness (RMS) of a held note in the middle of the instrument at full velocity.
 const LOUD: f32 = 0.33;
 /// How much softer a note is per unit of velocity (dB).
 const SOFTER_DB: f32 = 14.0;
-/// How much louder a note is per octave (dB; real trumpets: 5).
-const HIGHER_DB: f32 = 3.0;
-
-/// Above this the partials fall in a straight line of dB per kHz (Hz).
-const KNEE_HZ: f32 = 1400.0;
-/// That fall (dB per kHz) at middle C for the softest note, and how much less per unit of velocity.
-const TILT_SOFT: f32 = 16.5;
-const TILT_PER_VELOCITY: f32 = 12.5;
-/// An octave up, the fall is this much of what it was.
-const TILT_OCTAVE: f32 = 0.84;
-/// While a note is softer than it is held (its attack, its end), the fall grows by this per dB.
-const TILT_PER_DB: f32 = 0.65;
-
-/// The trumpet's envelope without that fall (Hz, dB): what every note's partials are taken
-/// from. Above 900 Hz as measured (the average of 105 recorded notes, each one's own fall
-/// removed); below, the recordings (close and on the bell's axis: thin lows) are met halfway
-/// with what is published for trumpets in a room.
-const ENVELOPE: [(f32, f32); 27] = [
-    (100.0, -22.0),
-    (165.0, -17.0),
-    (230.0, -16.0),
-    (270.0, -15.0),
-    (320.0, -12.0),
-    (380.0, -8.5),
-    (450.0, -6.5),
-    (540.0, -5.5),
-    (640.0, -5.5),
-    (760.0, -4.5),
-    (905.0, -3.0),
-    (1076.0, -1.2),
-    (1280.0, 0.0),
-    (1522.0, -1.2),
-    (1810.0, -1.7),
-    (2153.0, -3.8),
-    (2560.0, -4.9),
-    (3044.0, -5.5),
-    (3620.0, -6.0),
-    (4305.0, -5.0),
-    (5120.0, -3.9),
-    (6089.0, -3.0),
-    (7241.0, -1.9),
-    (8611.0, -0.9),
-    (10240.0, -1.0),
-    (12500.0, -6.0),
-    (16000.0, -16.0),
-];
-
-/// The envelope at `hz` (straight lines over the pitch).
-fn envelope_db(hz: f32) -> f32 {
-    let hz = hz.clamp(ENVELOPE[0].0, ENVELOPE[ENVELOPE.len() - 1].0);
-    for w in ENVELOPE.windows(2) {
-        if hz <= w[1].0 {
-            let x = (hz / w[0].0).log2() / (w[1].0 / w[0].0).log2();
-            return w[0].1 + (w[1].1 - w[0].1) * x;
-        }
-    }
-    ENVELOPE[ENVELOPE.len() - 1].1
-}
+/// While a note is softer than it is held (its attack, its end), the fall above the knee grows:
+/// per dB by this share of what lies between the softest and the hardest note, per dB of velocity.
+const TILT_PER_DB: f32 = 0.73;
 
 /// No two notes of a real instrument have quite the same colour: partial `k` of the note
 /// `midi` a little stronger or weaker (−1…1, always the same for the same note).
@@ -124,30 +70,40 @@ fn uneven(midi: f32, k: usize) -> f32 {
     x as f32 / u32::MAX as f32 * 2.0 - 1.0
 }
 
-/// The trumpet's sound; all values 0…1.
+/// How the instrument is played and set; all values 0…1 unless said otherwise.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct TrumpetParams {
+pub struct Touch {
     /// dark ↔ bright (0.5: as measured)
     pub bright: f32,
     /// round ↔ blaring: how much the tone opens up with loudness (0.6: as measured)
     pub blare: f32,
-    /// soft ↔ hard tonguing
+    /// soft ↔ hard tonguing (0.6: as measured)
     pub crisp: f32,
-    /// clean ↔ airy: breath in the tone
+    /// breath beside the tone: a factor on the instrument's own (1: as measured)
     pub air: f32,
     /// none ↔ wide: vibrato that sets in after the attack
     pub vibrato: f32,
-    /// how strongly the bell throws the lows back into the tube (0 = no tube at all)
-    pub tube: f32,
-    /// how alive a held note is: wander of pitch, loudness and brightness, the grain of the
-    /// lips (0.5: as measured)
+    /// open ↔ muted (brass): a mute in the bell – thin, nasal
+    pub mute: f32,
+    /// full ↔ hollow: the even partials taken away, as a clarinet's
+    pub hollow: f32,
+    /// how alive a held note is: wander of pitch, loudness and brightness, the grain
+    /// (0.5: as measured)
     pub alive: f32,
 }
 
-impl Default for TrumpetParams {
+impl Default for Touch {
     fn default() -> Self {
-        Self { bright: 0.5, blare: 0.6, crisp: 0.6, air: 0.15, vibrato: 0.1, tube: 0.45, alive: 0.5 }
+        Self { bright: 0.5, blare: 0.6, crisp: 0.6, air: 1.0, vibrato: 0.1, mute: 0.0, hollow: 0.0, alive: 0.5 }
     }
+}
+
+/// What a straight mute does to the partials at `hz` (dB): the lows stay in the bell, a
+/// nasal peak near 2 kHz.
+fn mute_db(hz: f32) -> f32 {
+    let low = (1500.0 / hz.max(50.0)).log2().clamp(0.0, 2.2);
+    let peak = (hz / 2200.0).log2();
+    -9.0 * low + 5.0 * (-peak * peak / 0.45).exp()
 }
 
 /// What a note needs to know of its neighbours (times in seconds).
@@ -308,8 +264,8 @@ enum Start {
     Slurred,
 }
 
-/// One trumpet note.
-pub struct TrumpetVoice {
+/// One blown note.
+pub struct BlownVoice {
     note: NoteSpec,
     sr: f32,
     f0: f32,
@@ -336,17 +292,26 @@ pub struct TrumpetVoice {
     follow_down: f32,
     /// how steeply the partials fall above the knee while the note is held (dB per kHz)
     tilt: f32,
-    /// pitch: the lips settle, a slur arrives, vibrato, wander
+    /// … and how much steeper per dB that it is softer at the moment; how much the brightness wanders
+    per_db: f32,
+    per_flux: f32,
+    /// pitch: where it starts and how it gets there, a slur arriving, vibrato, wander
     settle: f32,
+    settle_secs: f32,
+    overshoot: f32,
     glide: f32,
+    glide_secs: f32,
     vib: f32,
+    vib_level: f32,
     vib_hz: f32,
     vib_phase: f32,
     drift: Wander,
     wobble: Wander,
     shimmer: Wander,
     flux: Wander,
-    alive: f32,
+    /// how much pitch, loudness and brightness wander
+    wander: f32,
+    shimmers: f32,
     ticks: u32,
     /// the partials: the envelope at each one, kHz above the knee, the tube taken out of it,
     /// where in the period it peaks (the tube spreads the pulse: the lows come later)
@@ -361,26 +326,26 @@ pub struct TrumpetVoice {
     turn_s: [f32; PARTIALS],
     amp: [f32; PARTIALS],
     step: [f32; PARTIALS],
-    /// every lip cycle a little different: slow noise on the tone itself
+    /// every cycle a little different: slow noise on the tone itself
     rng: Rng,
     grain: f32,
     grain_a: f32,
     grain_depth: f32,
-    /// a little air through the instrument, darker than the tone
+    /// breath beside the tone
     air: f32,
     air_now: f32,
     air_lo: [f32; 3],
     air_hi: f32,
     air_a: f32,
     air_b: f32,
-    /// the tube: what the bell threw back, `back` samples ago
+    /// the tube: what the bell threw back, `back` samples ago (no tube: `throw` is 0)
     size: usize,
     w: usize,
     back: usize,
     frac: f32,
     throw: f32,
     bell: Bell,
-    /// nothing below the notes leaves the bell
+    /// nothing below the notes leaves the instrument
     out_x1: f32,
     out_y1: f32,
     out_r: f32,
@@ -388,14 +353,15 @@ pub struct TrumpetVoice {
     begun: usize,
 }
 
-impl TrumpetVoice {
-    /// Starts note `n` (seed: its noise and wander); `ph`: its neighbours; `arena`: a slot
-    /// of floats for the tube (cleared here as far as it is used).
-    pub fn start(n: &NoteSpec, sr: f32, p: &TrumpetParams, ph: &Phrase, seed: u32, arena: &mut [f32]) -> TrumpetVoice {
-        let c = |v: f32| v.clamp(0.0, 1.0);
-        let (crisp, air) = (c(p.crisp), c(p.air));
+impl BlownVoice {
+    /// Starts note `n` of the instrument `v`, played as `p` says (seed: its noise and
+    /// wander); `ph`: its neighbours; `arena`: a slot of floats for the tube (cleared here
+    /// as far as it is used).
+    pub fn start(n: &NoteSpec, sr: f32, v: &Voicing, p: &Touch, ph: &Phrase, seed: u32, arena: &mut [f32]) -> BlownVoice {
+        let c = |x: f32| x.clamp(0.0, 1.0);
+        let crisp = c(p.crisp);
         let velocity = c(n.velocity);
-        let f0 = midi_to_hz(n.midi).clamp(40.0, sr * 0.2);
+        let f0 = midi_to_hz(n.midi).clamp(20.0, sr * 0.2);
         let dur = n.dur_secs.max(0.03);
         let mut rng = Rng(seed.wrapping_mul(2_654_435_761) | 1);
         let dt = CTRL as f32 / sr;
@@ -411,7 +377,7 @@ impl TrumpetVoice {
         };
         let after = ph.next - dur;
         let (held, release) = if ph.next.is_finite() && after < -0.012 && (ph.to - n.midi).abs() > 0.3 {
-            // slurred into the next note: the breath goes on, the lips flip
+            // slurred into the next note: the breath goes on
             (ph.next.max(0.03), 0.005)
         } else if ph.next.is_finite() && after < 0.045 {
             // the tongue stops it just before the next one (it never gets silent in between)
@@ -419,7 +385,7 @@ impl TrumpetVoice {
             ((d - 0.02).max(0.6 * d), 0.01)
         } else {
             // the last note of a phrase fades
-            (dur, 0.03 + 0.02 * (1.0 - crisp))
+            (dur, v.release * (1.0 + 0.67 * (1.0 - crisp)))
         };
         let vary = 1.0 + 0.15 * rng.next();
         let hard = crisp * (0.4 + 0.6 * velocity);
@@ -427,52 +393,70 @@ impl TrumpetVoice {
         let long = ((held - 0.3) / 0.7).clamp(0.0, 1.0);
         let bloom = (0.2 * (1.1667 - 0.1667 * f0 / 261.6).clamp(0.5, 1.2)).min(0.33 * held).max(0.02) * vary;
         let (rise, first, there, over, settle, sag) = match start {
-            Start::Tongued => ((0.009 + 0.016 * (1.0 - crisp)) * (1.15 - 0.3 * velocity) * vary, 0.95 - 0.25 * long * (1.0 - 0.5 * hard), 0.0, 0.6 * hard * hard, 1.0, 0.28 * (1.0 - 0.7 * long)),
-            Start::Legato => ((0.011 + 0.01 * (1.0 - crisp)) * vary, 0.97 - 0.15 * long, 0.0, 0.3 * hard * hard, 0.3, 0.2 * (1.0 - 0.7 * long)),
-            Start::Slurred => (0.035 * vary, 0.95, 0.05, 0.0, 0.0, 0.1),
+            Start::Tongued => ((v.rise + v.rise_soft * (1.0 - crisp)) * (1.15 - 0.3 * velocity) * vary, 0.95 - 0.25 * long * (1.0 - 0.5 * hard), 0.0, 0.6 * hard * hard, 1.0, 0.28 * (1.0 - 0.7 * long)),
+            Start::Legato => ((1.2 * v.rise + 0.6 * v.rise_soft * (1.0 - crisp)) * vary, 0.97 - 0.15 * long, 0.0, 0.3 * hard * hard, 0.3, 0.2 * (1.0 - 0.7 * long)),
+            Start::Slurred => (v.slur_rise * vary, 0.95, v.slur_there, 0.0, 0.0, 0.1),
         };
 
         // the tube for this note: the lips pick one of its resonances
-        let mode = (f0 / PEDAL_HZ - 0.03).ceil().max(2.0);
-        let throw = 0.95 * c(p.tube);
-        let bell = Bell::new(1250.0, sr);
-        let w1 = 2.0 * PI * f0 / sr;
+        let throw = 0.95 * c(v.throw);
+        let bell = Bell::new(v.bell_hz, sr);
         let room = arena.len();
-        let trip = (mode * sr / f0 - bell.delay(w1)).clamp(2.0, room.saturating_sub(3) as f32);
-        let back = trip as usize;
-        let frac = trip - back as f32;
-        // a ring just long enough for the round trip, empty at the start
-        let size = (back + 2).min(room);
+        let (back, frac, size) = if throw > 0.02 {
+            let mode = (f0 / v.pedal_hz - 0.03).ceil().max(2.0);
+            let trip = (mode * sr / f0 - bell.delay(2.0 * PI * f0 / sr)).clamp(2.0, room.saturating_sub(3) as f32);
+            // a ring just long enough for the round trip, empty at the start
+            (trip as usize, trip.fract(), (trip as usize + 2).min(room))
+        } else {
+            (1, 0.0, 3.min(room))
+        };
         arena[..size].fill(0.0);
-        let out_r = (-2.0 * PI * 150.0 / sr).exp();
+        let out_r = (-2.0 * PI * (0.5 * f0).clamp(20.0, 150.0) / sr).exp();
 
-        // the partials: the envelope at each one (a little uneven from note to note), and the
-        // tube and the output filter taken out again, so that a held note sounds as measured
+        // the partials: the envelope at each one (a little uneven from note to note, a mute,
+        // the even ones, the fundamental), and the tube and the output filter taken out
+        // again, so that a held note sounds as measured
         let count = ((0.45 * sr / f0) as usize).clamp(1, PARTIALS);
         let (mut env, mut above, mut undo) = ([0.0f32; PARTIALS], [0.0f32; PARTIALS], [0.0f32; PARTIALS]);
         let (mut turn_c, mut turn_s) = ([1.0f32; PARTIALS], [0.0f32; PARTIALS]);
+        let even = v.even_db * ((v.even_midi + 18.0 - n.midi) / 18.0).clamp(0.0, 1.0) - 18.0 * c(p.hollow);
+        let lift = v.lift * ((n.midi - v.tilt_midi) / 12.0).clamp(0.0, 1.5);
+        let lone = v.first_soft * (1.0 - velocity).powi(3) + v.first_high * ((n.midi - v.first_midi) / 12.0).clamp(0.0, 1.0);
         for k in 0..count {
             let f = f0 * (k + 1) as f32;
             let w = 2.0 * PI * f / sr;
-            let lp = bell.at(w).scale(throw);
-            let around = lp.mul(Cx(1.0 - frac, 0.0).add(Cx::turn(w).scale(frac))).mul(Cx::turn(w * back as f32));
-            let tube = Cx(1.0 - lp.0, -lp.1).div(Cx(1.0 - around.0, -around.1)).abs();
+            let tube = if throw > 0.02 {
+                let lp = bell.at(w).scale(throw);
+                let around = lp.mul(Cx(1.0 - frac, 0.0).add(Cx::turn(w).scale(frac))).mul(Cx::turn(w * back as f32));
+                Cx(1.0 - lp.0, -lp.1).div(Cx(1.0 - around.0, -around.1)).abs()
+            } else {
+                1.0
+            };
             let hp = Cx(1.0, 0.0).add(Cx::turn(w).scale(-1.0)).div(Cx(1.0, 0.0).add(Cx::turn(w).scale(-out_r))).abs();
-            env[k] = 10f32.powf((envelope_db(f) + 3.5 * uneven(n.midi, k)) / 20.0);
-            above[k] = (f - KNEE_HZ).max(0.0) / 1000.0;
+            let mut db = v.envelope_db(f) + v.uneven_db * uneven(n.midi, k) + c(p.mute) * mute_db(f);
+            if k == 0 {
+                db += lone - lift;
+            } else if k % 2 == 1 {
+                db += even / (1.0 + (f / 900.0).powi(4));
+            }
+            env[k] = 10f32.powf(db / 20.0);
+            above[k] = (f - v.knee_hz).max(0.0) / 1000.0;
             undo[k] = 1.0 / (tube * hp).max(1e-3);
             let lag = -2.0 * PI * SPREAD_SECS * SPREAD_HZ * (f / SPREAD_HZ).atan();
             (turn_s[k], turn_c[k]) = lag.sin_cos();
         }
 
-        let octaves = (n.midi - 60.0) / 12.0;
-        let tilt = (TILT_SOFT - TILT_PER_VELOCITY * velocity * (0.4 + c(p.blare))) * TILT_OCTAVE.powf(octaves) - 8.0 * (c(p.bright) - 0.5) - 3.0 * n.brightness.clamp(-1.0, 1.0);
-        let register = (HIGHER_DB * (n.midi - 72.0) / 12.0).clamp(-5.0, 5.0);
+        // how steeply the partials fall above the knee: by velocity (the blare decides how
+        // much), by pitch, by the brightness that is set
+        let blown = velocity * (0.4 + c(p.blare));
+        let fall = if blown <= 1.0 { v.tilt_hard + (v.tilt_soft - v.tilt_hard) * (1.0 - blown).powf(v.tilt_curve) } else { v.tilt_hard * (1.0 - 0.5 * (blown - 1.0)) };
+        let tilt = fall * v.tilt_octave.powf((n.midi - v.tilt_midi) / 12.0) * 2f32.powf(-1.6 * (c(p.bright) - 0.5) - 0.6 * n.brightness.clamp(-1.0, 1.0));
+        let register = (v.higher_db * (n.midi - v.loud_midi) / 12.0).clamp(-5.0, 5.0);
         let alive = 2.0 * c(p.alive);
         // the grain: noise below about three quarters of the note's frequency, a good percent of the
         // tone – more on low notes and when blown hard (as measured between the partials)
-        let grain_a = 1.0 - (-2.0 * PI * (0.75 * f0).clamp(120.0, 700.0) / sr).exp();
-        TrumpetVoice {
+        let grain_a = 1.0 - (-2.0 * PI * (0.75 * f0).clamp(60.0, 700.0) / sr).exp();
+        BlownVoice {
             note: *n,
             sr,
             f0,
@@ -489,19 +473,26 @@ impl TrumpetVoice {
             span: held.min(1.2),
             release,
             follow: match start { Start::Tongued => 0.0, Start::Legato => 0.5, Start::Slurred => 0.8 },
-            follow_up: 1.0 - (-dt / (0.016 + 0.014 * (1.0 - crisp))).exp(),
+            follow_up: 1.0 - (-dt / (1.8 * v.rise + 0.9 * v.rise_soft * (1.0 - crisp))).exp(),
             follow_down: 1.0 - (-dt / 0.004).exp(),
-            tilt: tilt.clamp(2.5, 30.0),
-            settle: -settle * (22.0 + 14.0 * (1.0 - crisp) + 3.0 * (67.0 - n.midi).clamp(0.0, 12.0)) * (1.0 + 0.35 * rng.next()),
+            tilt: tilt.clamp(1.5, 60.0),
+            per_db: TILT_PER_DB * (v.tilt_soft - v.tilt_hard) / SOFTER_DB,
+            per_flux: 0.7 * (v.tilt_soft + v.tilt_hard) / 20.5,
+            settle: -settle * (v.settle * (1.0 + 0.64 * (1.0 - crisp)) + v.settle_low * (v.low_midi - n.midi).clamp(0.0, 12.0)) * (1.0 + 0.35 * rng.next()),
+            settle_secs: v.settle_secs.max(0.01),
+            overshoot: v.overshoot,
             glide: if start == Start::Slurred { 100.0 * (ph.from - n.midi).clamp(-12.0, 12.0) } else { 0.0 },
+            glide_secs: 0.004 + 0.012 * v.throw,
             vib: 30.0 * c(p.vibrato),
+            vib_level: v.vib_level * (4.0 * c(p.vibrato)).min(1.0),
             vib_hz: 5.4 + 0.3 * rng.next(),
             vib_phase: rng.next().abs() * 2.0 * PI,
             drift: Wander::new(0.3, dt),
             wobble: Wander::new(0.1, dt),
             shimmer: Wander::new(0.05, dt),
             flux: Wander::new(0.05, dt),
-            alive,
+            wander: alive * v.wander,
+            shimmers: alive * v.shimmer,
             ticks: 0,
             count,
             phase: 0.0,
@@ -517,13 +508,13 @@ impl TrumpetVoice {
             rng,
             grain: 0.0,
             grain_a,
-            grain_depth: alive * 0.013 * (293.0 / f0).sqrt().clamp(0.5, 1.6) * (0.75 + 0.6 * velocity * velocity) / (grain_a / (3.0 * (2.0 - grain_a))).sqrt(),
-            air: 0.2 * air * LOUD * (0.5 + 0.5 * velocity),
+            grain_depth: alive * v.grain * 0.013 * (293.0 / f0).sqrt().clamp(0.5, 1.6) * (0.75 + 0.6 * velocity * velocity) / (grain_a / (3.0 * (2.0 - grain_a))).sqrt(),
+            air: 0.03 * v.air * p.air.clamp(0.0, 8.0) * LOUD * (0.5 + 0.5 * velocity),
             air_now: 0.0,
             air_lo: [0.0; 3],
             air_hi: 0.0,
-            air_a: 1.0 - (-2.0 * PI * 1600.0f32.min(0.4 * sr) / sr).exp(),
-            air_b: 1.0 - (-2.0 * PI * 350.0 / sr).exp(),
+            air_a: 1.0 - (-2.0 * PI * v.air_high_hz.min(0.4 * sr) / sr).exp(),
+            air_b: 1.0 - (-2.0 * PI * v.air_low_hz / sr).exp(),
             size,
             w: 0,
             back,
@@ -563,21 +554,20 @@ impl TrumpetVoice {
         let t = i as f32 / sr;
         let n = self.ticks;
         self.ticks += 1;
-        let shimmer = self.alive * self.shimmer.step(n, &mut self.rng);
-        let flux = self.alive * self.flux.step(n, &mut self.rng);
-        let level = self.level(t) * (1.0 + 0.07 * shimmer);
-
-        // the lips find the note: flat at first, a little sharp after a tenth of a second, then on pitch
-        let u = (t / 0.15).min(1.0);
-        let find = (1.5 * PI * u.powf(1.3)).cos() * (1.0 - 0.5 * u);
-        let mut cents = self.settle * if find > 0.0 { find } else { 0.6 * find } + self.glide * (-t / 0.009).exp();
-        cents += self.alive * (2.8 * self.drift.step(n, &mut self.rng) + 2.8 * self.wobble.step(n, &mut self.rng));
+        let shimmer = self.shimmers * self.shimmer.step(n, &mut self.rng);
+        let flux = self.shimmers * self.flux.step(n, &mut self.rng);
         let mut wave = 0.0;
-        if self.vib > 0.0 && t > 0.18 {
+        if (self.vib > 0.0 || self.vib_level > 0.0) && t > 0.18 {
             let ramp = ((t - 0.18) / 0.4).min(1.0);
             wave = ramp * (2.0 * PI * self.vib_hz * t + self.vib_phase).sin();
-            cents += self.vib * wave;
         }
+        let level = self.level(t) * (1.0 + 0.07 * shimmer) * (1.0 + self.vib_level * wave);
+
+        // the lips (or the reed, the breath) find the note: off at first, then on pitch
+        let u = (t / self.settle_secs).min(1.0);
+        let find = (1.5 * PI * u.powf(1.3)).cos() * (1.0 - 0.5 * u);
+        let mut cents = self.settle * if find > 0.0 { find } else { self.overshoot * find } + self.glide * (-t / self.glide_secs).exp();
+        cents += self.wander * (2.8 * self.drift.step(n, &mut self.rng) + 2.8 * self.wobble.step(n, &mut self.rng)) + self.vib * wave;
         if self.note.modulated() {
             cents += 100.0 * self.note.pitch_offset(t);
         }
@@ -596,7 +586,7 @@ impl TrumpetVoice {
         let k = if level > self.follow { self.follow_up } else { self.follow_down };
         self.follow += (level - self.follow) * k;
         let softer = -20.0 * self.follow.clamp(1e-3, 4.0).log10();
-        let tilt = (self.tilt + TILT_PER_DB * softer + 0.7 * flux - 0.5 * self.vib / 30.0 * wave).clamp(2.0, 36.0);
+        let tilt = (self.tilt + self.per_db * softer + self.per_flux * (flux - 0.7 * self.vib / 30.0 * wave)).clamp(1.5, 70.0);
         let top = ((0.47 * sr / f) as usize).min(self.count);
         let mut raw = [0.0f32; PARTIALS];
         let mut power = 0.0f32;
@@ -612,7 +602,7 @@ impl TrumpetVoice {
         self.air_now = self.air * level.clamp(0.0, 1.5);
     }
 
-    /// Sample `i` of the note (from its start); `a`: the arena slot given to [`TrumpetVoice::start`].
+    /// Sample `i` of the note (from its start); `a`: the arena slot given to [`BlownVoice::start`].
     #[inline]
     pub fn sample(&mut self, i: usize, a: &mut [f32]) -> f32 {
         if self.begun == usize::MAX {
@@ -637,12 +627,12 @@ impl TrumpetVoice {
             s = s * c1 + c * s1;
             c = c2;
         }
-        // no lip cycle is quite like the last: slow noise on the tone itself – it follows the
+        // no cycle is quite like the last: slow noise on the tone itself – it follows the
         // tone's own spectrum and is gone when the tone is
         let noise = self.rng.next();
         self.grain += self.grain_a * (noise - self.grain);
         flow *= 1.0 + self.grain_depth * self.grain;
-        // and a little air through the instrument, darker than the tone
+        // and the breath beside the tone
         let mut air = self.rng.next();
         for z in self.air_lo.iter_mut() {
             *z += self.air_a * (air - *z);
@@ -653,13 +643,17 @@ impl TrumpetVoice {
 
         // the tube: what the bell threw back a round trip ago joins the flow; the bell throws
         // the lows of that back again and lets the rest out
-        let p0 = (self.w + self.size - self.back) % self.size;
-        let p1 = if p0 == 0 { self.size - 1 } else { p0 - 1 };
-        let wave = flow + a[p0] * (1.0 - self.frac) + a[p1] * self.frac;
-        let thrown = self.throw * self.bell.process(wave);
-        a[self.w] = thrown;
-        self.w = if self.w + 1 == self.size { 0 } else { self.w + 1 };
-        let y = wave - thrown;
+        let y = if self.throw > 0.02 {
+            let p0 = (self.w + self.size - self.back) % self.size;
+            let p1 = if p0 == 0 { self.size - 1 } else { p0 - 1 };
+            let wave = flow + a[p0] * (1.0 - self.frac) + a[p1] * self.frac;
+            let thrown = self.throw * self.bell.process(wave);
+            a[self.w] = thrown;
+            self.w = if self.w + 1 == self.size { 0 } else { self.w + 1 };
+            wave - thrown
+        } else {
+            flow
+        };
         let mut out = y - self.out_x1 + self.out_r * self.out_y1;
         self.out_x1 = y;
         self.out_y1 = out;
@@ -676,8 +670,9 @@ impl TrumpetVoice {
     }
 }
 
-/// Renders trumpet notes (each note a voice, led by its neighbours).
-pub fn render(notes: &[NoteSpec], total_secs: f32, sr: f32, p: &TrumpetParams) -> Vec<f32> {
+/// Renders notes of the instrument `v`, played as `p` says (each note a voice, led by its
+/// neighbours).
+pub fn render(notes: &[NoteSpec], total_secs: f32, sr: f32, v: &Voicing, p: &Touch) -> Vec<f32> {
     let mut out = vec![0f32; ((total_secs.max(0.0) + RELEASE + 0.05) * sr) as usize];
     let around = phrases(&notes.iter().map(|n| (n.start_secs, n.dur_secs, n.midi)).collect::<Vec<_>>());
     let mut arena = vec![0f32; crate::live::arena_len(sr)];
@@ -686,10 +681,10 @@ pub fn render(notes: &[NoteSpec], total_secs: f32, sr: f32, p: &TrumpetParams) -
         if start >= out.len() {
             continue;
         }
-        let mut v = TrumpetVoice::start(n, sr, p, &around[k], k as u32 * 7919 + 31, &mut arena);
-        let len = v.len().min(out.len() - start);
+        let mut voice = BlownVoice::start(n, sr, v, p, &around[k], k as u32 * 7919 + 31, &mut arena);
+        let len = voice.len().min(out.len() - start);
         for i in 0..len {
-            out[start + i] += v.sample(i, &mut arena);
+            out[start + i] += voice.sample(i, &mut arena);
         }
     }
     out
@@ -698,6 +693,7 @@ pub fn render(notes: &[NoteSpec], total_secs: f32, sr: f32, p: &TrumpetParams) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::voicing::TRUMPET;
 
     const SR: f32 = 48_000.0;
 
@@ -726,12 +722,12 @@ mod tests {
         (c, a)
     }
 
-    fn held(midi: f32, vel: f32, p: &TrumpetParams) -> Vec<f32> {
-        render(&[NoteSpec::new(0.0, 0.8, midi, vel)], 0.8, SR, p)
+    fn held(midi: f32, vel: f32, p: &Touch) -> Vec<f32> {
+        render(&[NoteSpec::new(0.0, 0.8, midi, vel)], 0.8, SR, &TRUMPET, p)
     }
 
-    fn steady() -> TrumpetParams {
-        TrumpetParams { vibrato: 0.0, ..Default::default() }
+    fn steady() -> Touch {
+        Touch { vibrato: 0.0, ..Default::default() }
     }
 
     #[test]
@@ -916,7 +912,7 @@ mod tests {
             ("slur down", vec![NoteSpec::new(0.0, 0.53, 72.0, 0.7), NoteSpec::new(0.5, 0.5, 71.0, 0.7)]),
             ("tongued", vec![NoteSpec::new(0.0, 0.5, 67.0, 0.7), NoteSpec::new(0.5, 0.5, 67.0, 0.7)]),
         ] {
-            let x = render(&notes, 1.0, SR, &p);
+            let x = render(&notes, 1.0, SR, &TRUMPET, &p);
             let frame = (0.004 * SR) as usize;
             let rms: Vec<f32> = x.chunks(frame).map(|c| (c.iter().map(|v| v * v).sum::<f32>() / c.len() as f32).sqrt()).collect();
             let hold = rms[(0.3 * SR) as usize / frame];

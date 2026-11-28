@@ -79,7 +79,7 @@ pub const CLIP_FIELDS: usize = 6;
 pub const NOTE_CLIP_FIELDS: usize = 6;
 
 /// Numbers per note in a [`Kind::Notes`] message.
-pub const NOTE_FIELDS: usize = 13;
+pub const NOTE_FIELDS: usize = 14;
 
 /// Numbers before the clips of an `Arrangement` message (tempo, beats per bar).
 pub const ARRANGEMENT_HEAD: usize = 2;
@@ -169,6 +169,7 @@ pub fn encode_notes(id: u32, n: &LiveNotes, mut buffer: impl FnMut(&Arc<[f32]>) 
             p.gap as f64,
             p.cut as f64,
             p.table as f64,
+            p.glide_to as f64,
         ]);
     }
     out
@@ -198,7 +199,7 @@ pub fn decode_notes(d: &[f64], buffers: &HashMap<u32, Arc<[f32]>>) -> Option<(u3
         .map(|c| {
             let mut n = LiveNote::new(c[0], c[1], c[2] as f32, c[3] as f32);
             (n.vibrato, n.brightness, n.bend, n.tune) = (c[4] as f32, c[5] as f32, c[6] as f32, c[7] as f32);
-            n.plan = Plan { seed: c[8] as u32, glide_from: c[9] as f32, gap: c[10] as f32, cut: c[11] as f32, table: (c[12] as u32).min(n_tables.saturating_sub(1) as u32) };
+            n.plan = Plan { seed: c[8] as u32, glide_from: c[9] as f32, glide_to: c[13] as f32, gap: c[10] as f32, cut: c[11] as f32, table: (c[12] as u32).min(n_tables.saturating_sub(1) as u32) };
             n
         })
         .collect();

@@ -1318,41 +1318,60 @@ recording.
     `ausklang` seconds. The pulse follows the project tempo (`spb`). Presets in
     `VERLAUF_PRESETS`.
   * **Brass and woodwinds** (`klang_dsp::wind`, `Patch::Wind`; kinds `brass`, `woodwind`):
-    physical models (digital waveguides) – a bore as a delay line with losses and a
-    reflection, driven by
-    - **lips** (brass): a resonance on the note (constant gain for steady pressure over the
-      whole range – otherwise low notes keep the lips open – and a low quality, `LIP_Q` 4:
-      a sharp one beats against the bore's mode, the pitch wobbles by some 30 cents) opens
-      the flow with the pressure difference; the bore plays its second mode,
-    - a **reed on a cylinder** (clarinet, `hohl` ≥ 0.5): odd partials,
-    - the same **valve** as the lips without their scoop (saxophone, oboe, bassoon) with
-      two formants of the instrument (`koerper`: oboe high and nasal … bassoon low),
-    - an **air jet** (flute, `luft` ≥ 0.45): jet delay and cubic jet; the pressure rises
-      with the pitch, the jet gets shorter up high; above D6 a nearly pure tone with breath.
-    Brass on its way out: **wave steepening** – louder parts of the wave travel faster, a
-    short line is read the earlier the higher the pressure (more the harder it is blown,
-    `schmettern`); the shift changes by less than a sample per sample (`STEEP_RATE`), so
-    the read position never folds back – a fold is a discontinuity, heard as crackle.
-    Then what the bell radiates: a high-pass by size (a small bell radiates higher), two
-    broad brass formants (trumpet near 1.2 and 2.5 kHz … tuba low) and a low-pass by size
-    (trumpet bright … horn and tuba dark) that opens with loudness. Brass is blown well
-    above its threshold even softly (near it the lips swing almost sinusoidally – a flute,
-    not a trumpet), capped by the pitch (low notes go wild above about 1.07).
-    The breath is turbulence – white noise low-passed – riding on the pressure (white noise
-    into a valve, reed or jet knocks it against its limits at random: crackle); the jet and
-    the clarinet take less of it and get air on the outside instead. What leaves an
-    instrument has no DC (a high-pass at 30 % of the note: blowing a jet on shifts the mean,
-    heard as a thump). The pitch drifts slowly, vibrato after the attack (a little by
-    default, brass less than woodwinds), a mute for brass. The valve speaks above the
-    bore's mode, more so the lower the note: `valve_tune` lengthens the bore by a parabola
-    in cents (brass a little more than the reeds), `FLUTE_TUNE` tunes the jet – measured
-    with the ignored tests `calibrate`, `scan_reeds` (every semitone, three dynamics) and
-    `wobble` (pitch steadiness); the ranges play within about 10 cents. The ignored tests
-    `wind_presets_diag` and `wind_phrase_diag` (klang-app) show every starting point's
-    partials, steadiness and what isn't periodic above 4 kHz; with `KLANG_DIAG_WAV` set to a
-    folder the phrase also lands there as WAV.
-    The delay lines come from the live mixer's arena slots (like the plucked strings) and
-    are cleared when a voice starts; one `WindVoice` serves the live mixer and
+    one voice for all of them (`klang_dsp::blown`, `BlownVoice`), played from what was
+    **measured on recordings** (`klang_dsp::voicing`, a `Voicing` per instrument).
+    - **The tone** is a sum of up to 64 partials from one phase (one pulse per period, the
+      lows a little later). Their levels: the instrument's **envelope** over the frequency
+      (26 third-octave bands from 50 Hz – a trumpet's peak near 1.3 kHz, an oboe's and a
+      bassoon's formants), and above its **knee** a fall in a straight line of dB per kHz
+      that depends on velocity and pitch (trumpet: 16.5 … 4 dB/kHz, ×0.84 per octave up).
+      The fall follows the loudness of the moment (a little later than the loudness itself,
+      so the lows speak first), every 16 samples; then all partials together are set to the
+      wanted RMS – loudness and brightness are separate curves (after Horner & Beauchamp,
+      Dannenberg). Per note the partials are a few dB uneven (a hash of pitch and partial).
+      A clarinet's even partials are missing below 900 Hz in its low register; a flute's and
+      a clarinet's fundamental stands out when played softly; high woodwind notes carry
+      their partials further against the fundamental (`lift`).
+    - **Noise:** a grain on the tone itself (low-passed noise modulates it by about 1 % –
+      between the partials that is the 43 dB below them that recordings show, and nothing
+      above the tone's own spectrum) and a little breath beside it (a flute's is audible).
+      No tongue burst, no gated noise: both were heard as crackle.
+    - **The player:** a fast rise (an accent overshoots), long notes bloom, tongued ones
+      taper, the last note of a phrase fades; the pitch starts flat and settles (low brass
+      notes more); pitch, loudness and brightness wander by what was measured per instrument.
+      `blown::phrases` finds every note's neighbours (chords lead voice by voice):
+      more than 45 ms after the note before = tongued out of silence; right after it = tongued
+      softly (the note before is stopped 20 ms early, it never gets silent); overlapping by
+      more than 12 ms = slurred (the pitch glides, a dip). In the live mixer the neighbours
+      travel in the note's `Plan` (`gap`, `cut`, `glide_from`, `glide_to` – also over the wire
+      to the AudioWorklet, `NOTE_FIELDS` 14).
+    - **The tube** (brass): the partials pass a delay line as long as the instrument is for
+      the note (its pedal, the mode the lips pick), with the bell at its end as a low-pass
+      that throws the lows back. For a held note it is taken out of the partials' levels
+      again (`undo`), so it shapes only what moves: the attack builds up round trip by
+      round trip, slurs flip between resonances, a note rings out. It is driven, not
+      self-oscillating: it cannot go wild and the pitch is exact. The ring in the arena slot
+      is as long as the round trip and cleared at the start (reading a longer one picked up
+      the note before: a click).
+    - **The controls** (`wind::voiced`): `koerper` blends the brass along trumpet (0.12),
+      flugelhorn (0.28), trombone (0.55), horn (0.70), tuba (0.95); woodwinds blend flute,
+      oboe, saxophone and bassoon by `koerper` and `luft`, and toward the clarinet with
+      `hohl`. `helligkeit`, `schmettern`, `ansatz` and `luft` count from where the
+      instrument's starting point has them (`Voicing::at`) – there it is as measured.
+      `daempfer` is a straight mute on the envelope, `hohl` takes brass's even partials.
+    - **Measuring** (`klang_dsp::blown_lab`, tests only, `KLANG_REF_DIR=<folder>`): reads
+      recorded chromatic scales (the University of Iowa Musical Instrument Samples: trumpet,
+      trombone, horn, tuba, flute, clarinet, oboe, alto saxophone, bassoon at pp/mf/ff – free
+      to use, never in the repository) and analyses recordings and model alike:
+      `blown_survey` prints what a voicing is made of (knee, fall per dynamic and octave,
+      the envelope as a table, the attack, the pitch as it settles, wander, noise, even
+      against odd), `blown_reference` compares note by note, `blown_side_by_side` writes
+      real and model one after the other for the ear. The flugelhorn is derived from the
+      trumpet (no recording). `wind_compare` (klang-app) renders every starting point as it
+      sounds in the app and checks each phrase for clicks (jumps in the highs, kinks,
+      glitches between periods) and where the mix reaches the limiter.
+    The waveguide voices that were there before (`BoreVoice`: lips, reeds, air jet) are kept
+    only to compare with (`wind::render_bore`). One `WindVoice` serves the live mixer and
     `render_wind` alike (tested equal). The instruments are the Character field's starting
     points and pick the General MIDI program in the MIDI export.
 * The sound report (`sound::report`) measures the rendered sound

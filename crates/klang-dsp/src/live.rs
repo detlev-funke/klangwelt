@@ -220,6 +220,9 @@ pub struct Plan {
     /// Bass: frequency of the previous note (Hz; 0 = no glide) – it glides
     /// from there if the note follows within 30 ms (`gap`).
     pub glide_from: f32,
+    /// Wind: pitch of the note after (MIDI); `glide_from` is the pitch of the one before, `gap`
+    /// from its end to this start, `cut` from this start to the next (see [`crate::blown::Phrase`]).
+    pub glide_to: f32,
     /// Bass: from the end of the previous note to this start.
     pub gap: f32,
     /// Bass: the next note begins this long after the start; open hi-hat: the
@@ -231,7 +234,7 @@ pub struct Plan {
 
 impl Default for Plan {
     fn default() -> Self {
-        Self { seed: 0, glide_from: 0.0, gap: f32::INFINITY, cut: f32::INFINITY, table: 0 }
+        Self { seed: 0, glide_from: 0.0, glide_to: 0.0, gap: f32::INFINITY, cut: f32::INFINITY, table: 0 }
     }
 }
 
@@ -244,7 +247,9 @@ fn plan(patch: &Patch, notes: &[(f32, f32, f32)]) -> Vec<Plan> {
         Patch::Pluck(_) => seeded(&|i| i * 7919 + 17),
         Patch::Organ(_) => seeded(&|i| i + 1),
         Patch::Harpsichord(_) => seeded(&|i| i * 31 + 5),
-        Patch::Synth(..) | Patch::Wind(_) => seeded(&|i| i * 7919 + 31),
+        Patch::Synth(..) => seeded(&|i| i * 7919 + 31),
+        // winds: who follows whom decides how a note begins and ends
+        Patch::Wind(_) => crate::blown::phrases(notes).iter().enumerate().map(|(i, ph)| Plan { seed: i as u32 * 7919 + 31, glide_from: ph.from, glide_to: ph.to, gap: ph.gap, cut: ph.next, ..Plan::default() }).collect(),
         Patch::Drums(kit) => {
             let mut plans = seeded(&|i| i * 7919 + 31);
             let hat_times: Vec<f32> = notes.iter().filter(|n| drums::is_hat(kit, n.2)).map(|n| n.0).collect();
@@ -487,7 +492,8 @@ impl Voice {
                 (d.n, Kind::Drum(d))
             }
             Patch::Wind(p) => {
-                let v = WindVoice::start(n, sr, p, plan.seed, arena);
+                let ph = crate::blown::Phrase { gap: plan.gap * unit_secs, from: plan.glide_from, next: plan.cut * unit_secs, to: plan.glide_to };
+                let v = WindVoice::start(n, sr, p, &ph, plan.seed, arena);
                 (v.len(), Kind::Wind(v))
             }
         };

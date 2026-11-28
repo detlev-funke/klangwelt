@@ -1805,4 +1805,59 @@ mod tests {
         }
     }
 
+
+    /// The trumpet as a physical model (Character "Trompete") and as analysed partials
+    /// (klang_dsp::trumpet), the same phrases one after the other: mf, ff, soft and short.
+    /// KLANG_DIAG_WAV=<folder> cargo test -p klang-app trumpet_compare -- --ignored
+    #[test]
+    #[ignore]
+    fn trumpet_compare() {
+        let Ok(dir) = std::env::var("KLANG_DIAG_WAV") else { return };
+        let beat = 0.5f32;
+        let phrase: [(f32, f32, f32); 7] = [(0.0, 0.0, 0.9), (1.0, 4.0, 0.9), (2.0, 7.0, 0.9), (3.0, 12.0, 1.8), (5.0, 11.0, 0.45), (5.5, 9.0, 0.45), (6.0, 7.0, 1.9)];
+        let mut notes = Vec::new();
+        for (pass, vel, short) in [(0.0f32, 0.75f32, false), (1.0, 0.95, false), (2.0, 0.45, true)] {
+            for &(s, iv, l) in &phrase {
+                let len = if short { 0.35 } else { l };
+                notes.push(NoteSpec::new((pass * 9.0 + s) * beat, len * beat, 60.0 + iv, if s == 3.0 { (vel + 0.1).min(1.0) } else { vel }));
+            }
+        }
+        let secs = 27.0 * beat + 0.5;
+        let mut inst = default_instrument(InstrumentKind::Brass);
+        let (x, y) = field_preset(InstrumentKind::Brass, "charakter", "Trompete").unwrap();
+        apply_field(&mut inst, "charakter", x, y).unwrap();
+        let a = render_instrument(Some(&inst), &notes, secs, SR);
+        let b = klang_dsp::trumpet::render(&notes, secs, SR, &klang_dsp::trumpet::TrumpetParams::default());
+        let gap = vec![0.0f32; SR as usize];
+        let mut all: Vec<f32> = a.iter().take((secs * SR) as usize).copied().collect();
+        all.extend_from_slice(&gap);
+        all.extend(b.iter().take((secs * SR) as usize).copied());
+        let peak = all.iter().fold(0.0f32, |m, v| m.max(v.abs())).max(1e-6);
+        let all: Vec<f32> = all.iter().map(|v| v * 0.8 / peak).collect();
+        diag_wav(&format!("{dir}/trumpet-compare.wav"), &all);
+    }
+
+    /// A 24-bit stereo WAV of a mono signal (for listening to diagnostics).
+    fn diag_wav(path: &str, x: &[f32]) {
+        let mut w: Vec<u8> = Vec::new();
+        let (n, sr) = (x.len() as u32, SR as u32);
+        w.extend_from_slice(b"RIFF");
+        w.extend_from_slice(&(36 + n * 6).to_le_bytes());
+        w.extend_from_slice(b"WAVEfmt ");
+        w.extend_from_slice(&16u32.to_le_bytes());
+        w.extend_from_slice(&1u16.to_le_bytes());
+        w.extend_from_slice(&2u16.to_le_bytes());
+        w.extend_from_slice(&sr.to_le_bytes());
+        w.extend_from_slice(&(sr * 6).to_le_bytes());
+        w.extend_from_slice(&6u16.to_le_bytes());
+        w.extend_from_slice(&24u16.to_le_bytes());
+        w.extend_from_slice(b"data");
+        w.extend_from_slice(&(n * 6).to_le_bytes());
+        for v in x {
+            let q = ((v.clamp(-1.0, 1.0) * 8_388_607.0) as i32).to_le_bytes();
+            w.extend_from_slice(&q[..3]);
+            w.extend_from_slice(&q[..3]);
+        }
+        std::fs::write(path, w).unwrap();
+    }
 }

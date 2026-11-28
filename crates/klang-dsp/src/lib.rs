@@ -31,6 +31,7 @@ pub mod poly;
 pub mod stretch;
 pub mod synth;
 pub mod tracker;
+pub mod trumpet;
 pub mod util;
 pub mod wind;
 

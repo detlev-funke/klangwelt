@@ -9,7 +9,7 @@ import type {
   FuguePlan, HarmonyView, InstrumentKind, InstrumentSpec, SubjectView, TransformSpec, VNote,
   AddResult, ConvertResult, ConvertTarget, ImportResult, QuantizeResult, SmoothResult, SmoothStrength, VoicesAnalysis, LiveVoicesView, KeySpec, LibEntry, LibHit, LibraryInfo, ListenResult, OwnScore, PlacedChord, PlayInfo, PreviewPattern, ProjectFile, RecordResult, LiveCursor, LiveView, HarmonyLine, SongPlan, SongWritten, ClipGrid, RhythmGrid, RhythmInfo, RhythmWritten, SavedSound, ScoreView, Snapshot, SoundReport, SoundSaveResult, SuggestResult, TreeLevel, WaveView,
 } from "./types.js";
-import type { AudioDevices, AudioKind, HistoryView, MergeChoices, MergeView, WrittenChords } from "./types.js";
+import type { Accompaniment, AccompanyStyle, AudioDevices, AudioKind, FitChord, HistoryView, MelodyView, MergeChoices, MergeView, WrittenChords } from "./types.js";
 import { createMock } from "./mock.js";
 import { createWebLink } from "./web/host.js";
 import { setWebUiScale, webUiScale, webUiScaleMax, webUiScaleWorks } from "./web/viewport.js";
@@ -215,6 +215,12 @@ export interface Backend {
   /** Replaces a chord unit of a note clip in place (one undo step). */
   harmonyReplaceChord(key: KeySpec, trackId: number, clipId: number, chordId: number, chord: Chord, before: Chord | null): Promise<Snapshot>;
   harmonyPlayExample(doc: number, start: number, end: number): Promise<number>;
+  /** What a melody (a track, or one of its clips) says about its key. */
+  melodyView(trackId: number, clipId: number | null): Promise<MelodyView>;
+  /** Chords for a melody – only a proposal, harmonyPlace writes it. Without a key: the melody's own. */
+  melodyAccompany(trackId: number, clipId: number | null, key: KeySpec | null, style: AccompanyStyle, beatsPerChord: number): Promise<Accompaniment>;
+  /** Every chord of the style for one stretch of the melody, best fit first. */
+  melodyFit(trackId: number, clipId: number | null, key: KeySpec, style: AccompanyStyle, startBeats: number, lengthBeats: number): Promise<FitChord[]>;
   onLibraryChanged(cb: (i: LibraryInfo) => void): void;
   /** Browser: a request to the score library server waits for its request limit (seconds). */
   onLibraryWait(cb: (seconds: number) => void): void;
@@ -394,6 +400,9 @@ function coreBackend(link: CoreLink, platform: "desktop" | "web"): Backend {
       call("harmony_place", { key, chords, beatsPerChord, startBeats, trackId, before, mode }),
     harmonyReplaceChord: (key, trackId, clipId, chordId, chord, before) => call("harmony_replace_chord", { key, trackId, clipId, chordId, chord, before }),
     harmonyPlayExample: (doc, start, end) => call("harmony_play_example", { doc, start, end }),
+    melodyView: (trackId, clipId) => call("melody_view", { trackId, clipId }),
+    melodyAccompany: (trackId, clipId, key, style, beatsPerChord) => call("melody_accompany", { trackId, clipId, key, style, beatsPerChord }),
+    melodyFit: (trackId, clipId, key, style, startBeats, lengthBeats) => call("melody_fit", { trackId, clipId, key, style, startBeats, lengthBeats }),
     onLibraryChanged: (cb) => {
       listen<LibraryInfo>("library-changed", (p) => cb(p));
     },

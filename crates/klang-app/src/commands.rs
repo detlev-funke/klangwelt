@@ -116,6 +116,9 @@ pub const COMMANDS: &[&str] = &[
     "harmony_place",
     "harmony_replace_chord",
     "harmony_timeline",
+    "melody_view",
+    "melody_accompany",
+    "melody_fit",
     "fugue_subject",
     "fugue_transform",
     "fugue_countersubjects",
@@ -573,6 +576,19 @@ pub fn call(st: &AppState, cmd: &str, args: &Value) -> CmdResult<String> {
         "harmony_timeline" => {
             let (key,) = args!(a; key: Option<Key>);
             json(harmony::line(st, key)?)
+        }
+        // accompaniment for a melody: its key, chords proposed for it, what fits one place
+        "melody_view" => {
+            let (track_id, clip_id) = args!(a; track_id: u64, clip_id: Option<u64>);
+            json(harmony::melody_view(st, Id(track_id), clip_id.map(Id))?)
+        }
+        "melody_accompany" => {
+            let (track_id, clip_id, key, style, beats_per_chord) = args!(a; track_id: u64, clip_id: Option<u64>, key: Option<Key>, style: Option<klang_music::accompany::Style>, beats_per_chord: f64);
+            json(harmony::accompany(st, Id(track_id), clip_id.map(Id), key, style.unwrap_or_default(), beats_per_chord)?)
+        }
+        "melody_fit" => {
+            let (track_id, clip_id, key, style, start_beats, length_beats) = args!(a; track_id: u64, clip_id: Option<u64>, key: Key, style: Option<klang_music::accompany::Style>, start_beats: f64, length_beats: f64);
+            json(harmony::melody_fit(st, Id(track_id), clip_id.map(Id), &key, style.unwrap_or_default(), start_beats, length_beats)?)
         }
 
         // ------------------------------------------------ Fugue, counterpoint

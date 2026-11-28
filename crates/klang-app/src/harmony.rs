@@ -10,6 +10,7 @@ use klang_dsp::util;
 use klang_i18n::tr;
 use klang_music::chordstats::{Follow, Rel, GROUPS};
 use klang_music::chordstats::ChordStats;
+use klang_music::accompany::{self, Style};
 use klang_music::harmony::{self, CadencePath, CadenceTemplate, Category, Chord, ChordInfo, CircleCell, Suggestion, TimedPitch};
 use klang_music::theory::{estimate_key_from_histogram, Key};
 use serde::Serialize;
@@ -28,7 +29,7 @@ pub fn chord_track_name() -> String {
 pub fn is_chord_track(name: &str) -> bool {
     name == CHORD_TRACK || name == "Chords" || name == chord_track_name()
 }
-const MAX_CHORDS: usize = 64;
+const MAX_CHORDS: usize = 128;
 
 fn melodic(t: &Track) -> bool {
     t.kind == TrackKind::Instrument && sound::kind_of(t.instrument.as_ref()) != InstrumentKind::Drums
@@ -743,6 +744,169 @@ pub fn line(st: &AppState, chosen: Option<Key>) -> CmdResult<HarmonyLine> {
     Ok(HarmonyLine { key: info, chords, groups })
 }
 
+// ------------------------------------------------------------------ Accompaniment for a melody
+
+/// The notes of a melody (a track or one of its clips) as sounding pitches, and the bar in beats.
+fn melody_notes(st: &AppState, track_id: Id, clip_id: Option<Id>) -> CmdResult<(Vec<TimedPitch>, f64)> {
+    let s = lock(&st.session)?;
+    let p = &s.project;
+    let t = p.track(track_id).ok_or_else(|| tr!("Track {id} not found", id = track_id))?;
+    if !melodic(t) {
+        return Err(tr!("\"{name}\" is not a pitched instrument track", name = t.name));
+    }
+    let notes: Vec<TimedPitch> = t.clips.iter().filter(|c| clip_id.is_none_or(|id| c.id == id)).flat_map(|c| clip_pitches(t, c)).collect();
+    if notes.is_empty() {
+        return Err(tr!("\"{name}\" has no notes to accompany", name = t.name));
+    }
+    Ok((notes, (p.beats_per_bar as f64).max(1.0)))
+}
+
+/// From the bar of the first note to the end of the bar of the last one (beats).
+fn melody_span(notes: &[TimedPitch], bpb: f64) -> (f64, f64) {
+    let first = notes.iter().map(|n| n.start).fold(f64::INFINITY, f64::min);
+    let last = notes.iter().map(|n| n.start + n.length).fold(0.0, f64::max);
+    let start = (first / bpb + 1e-6).floor() * bpb;
+    let end = ((last / bpb - 1e-6).ceil() * bpb).max(start + bpb);
+    (start, end)
+}
+
+/// A key the melody may be in.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MelodyKey {
+    #[serde(flatten)]
+    pub key: KeyInfo,
+    /// How well the melody's notes fit the key (0…1).
+    pub fit: f32,
+}
+
+/// Bars of the melody in one key (1-based, `to_bar` inclusive).
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MelodyWindow {
+    pub from_bar: u32,
+    pub to_bar: u32,
+    pub key: KeyInfo,
+}
+
+/// What a melody says about its key.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MelodyView {
+    pub track_id: Id,
+    pub notes: usize,
+    /// From the bar of the first note to the end of the bar of the last one (beats).
+    pub start_beats: f64,
+    pub end_beats: f64,
+    /// Key candidates, best first (at most three).
+    pub keys: Vec<MelodyKey>,
+    /// At most five pitch classes carry the line.
+    pub pentatonic: bool,
+    /// Notes outside the best key: how many, and their names (German, spelled in the key).
+    pub out_of_key: usize,
+    pub foreign: Vec<String>,
+    /// The key bar window by window – only when the melody modulates.
+    pub windows: Vec<MelodyWindow>,
+}
+
+/// Key candidates, notes outside the key, pentatonic and modulations of a melody.
+pub fn melody_view(st: &AppState, track_id: Id, clip_id: Option<Id>) -> CmdResult<MelodyView> {
+    let (notes, bpb) = melody_notes(st, track_id, clip_id)?;
+    let k = accompany::melody_keys(&notes, bpb);
+    let (start_beats, end_beats) = melody_span(&notes, bpb);
+    let keys: Vec<MelodyKey> = k.candidates.iter().map(|c| MelodyKey { key: key_info(c.key, "geschaetzt"), fit: c.fit }).collect();
+    let mut foreign: Vec<String> = Vec::new();
+    if let Some(best) = k.candidates.first() {
+        for &i in &k.out_of_key {
+            let name = harmony::note_name_in(notes[i].pitch, &best.key);
+            if !foreign.contains(&name) {
+                foreign.push(name);
+            }
+        }
+    }
+    let windows = k.windows.iter().map(|w| MelodyWindow { from_bar: w.from_bar, to_bar: w.to_bar, key: key_info(w.key, "geschaetzt") }).collect();
+    Ok(MelodyView { track_id, notes: notes.len(), start_beats, end_beats, keys, pentatonic: k.pentatonic, out_of_key: k.out_of_key.len(), foreign, windows })
+}
+
+/// A chord and how well it carries the melody: 1 = every weighty note a chord tone, below 0 = clashes.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FitChord {
+    #[serde(flatten)]
+    pub info: ChordInfo,
+    pub fit: f32,
+}
+
+/// One chord of an accompaniment, with the next best ones for its place.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccompanySlot {
+    pub start_beats: f64,
+    pub length_beats: f64,
+    #[serde(flatten)]
+    pub info: ChordInfo,
+    pub fit: f32,
+    pub alternatives: Vec<FitChord>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Accompaniment {
+    pub key: KeyInfo,
+    pub style: Style,
+    pub beats_per_chord: f64,
+    pub slots: Vec<AccompanySlot>,
+}
+
+/// The key to accompany in: chosen, otherwise the melody's own.
+fn accompany_key(notes: &[TimedPitch], bpb: f64, chosen: Option<Key>) -> KeyInfo {
+    match chosen {
+        Some(k) => key_info(Key { confidence: 1.0, ..k }, "gewaehlt"),
+        None => accompany::melody_keys(notes, bpb)
+            .candidates
+            .first()
+            .map(|c| key_info(c.key, "geschaetzt"))
+            .unwrap_or_else(|| key_info(Key { tonic: 0, minor: false, confidence: 0.0 }, "standard")),
+    }
+}
+
+/// Chords for a melody – one per `beats_per_chord` from the bar of its first note to the end
+/// of its last: notes on strong beats become chord tones, the progression follows the circle of
+/// fifths and closes with a cadence. Only a proposal; [`write_mode`] writes it.
+pub fn accompany(st: &AppState, track_id: Id, clip_id: Option<Id>, chosen: Option<Key>, style: Style, beats_per_chord: f64) -> CmdResult<Accompaniment> {
+    let (notes, bpb) = melody_notes(st, track_id, clip_id)?;
+    if !(0.25..=32.0).contains(&beats_per_chord) {
+        return Err(tr!("Duration per chord: 0.25 to 32 beats"));
+    }
+    let key = accompany_key(&notes, bpb, chosen);
+    let (start, end) = melody_span(&notes, bpb);
+    let n = ((end - start) / beats_per_chord.max(0.5) - 1e-9).ceil() as usize;
+    if n > MAX_CHORDS {
+        return Err(tr!("The melody needs {n} chords – at most {max} at once: pick one of its clips or longer chords", n = n, max = MAX_CHORDS));
+    }
+    let slots = accompany::harmonize(&notes, &key.key, start, end, beats_per_chord, bpb, style)
+        .into_iter()
+        .map(|s| AccompanySlot {
+            start_beats: s.start,
+            length_beats: s.length,
+            info: harmony::describe(&s.chord, &key.key),
+            fit: s.fit,
+            alternatives: s.alternatives.iter().map(|(c, f)| FitChord { info: harmony::describe(c, &key.key), fit: *f }).collect(),
+        })
+        .collect();
+    Ok(Accompaniment { key, style, beats_per_chord, slots })
+}
+
+/// Every chord of the style for one stretch of the melody, best fit first (for a choice by hand).
+#[allow(clippy::too_many_arguments)]
+pub fn melody_fit(st: &AppState, track_id: Id, clip_id: Option<Id>, key: &Key, style: Style, start_beats: f64, length_beats: f64) -> CmdResult<Vec<FitChord>> {
+    let (notes, bpb) = melody_notes(st, track_id, clip_id)?;
+    Ok(accompany::fits_at(&notes, key, start_beats, length_beats.max(0.25), bpb, style)
+        .into_iter()
+        .map(|(c, f)| FitChord { info: harmony::describe(&c, key), fit: f })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -783,5 +947,58 @@ mod tests {
         assert_eq!(lock(&st.session).unwrap().undo_label(), Some("Chord replaced with d"));
         drop(snap);
         assert!(replace_chord(&st, w.track_id, w.clip_id, 99, &chords[0], &key, None).is_err());
+    }
+
+    /// A melody track with "Alle meine Entchen" (C major), one bar later than the start.
+    fn entchen(st: &AppState) -> Id {
+        let line: [(u8, f64); 27] = [
+            (60, 0.5), (62, 0.5), (64, 0.5), (65, 0.5), (67, 1.0), (67, 1.0),
+            (69, 0.5), (69, 0.5), (69, 0.5), (69, 0.5), (67, 2.0),
+            (69, 0.5), (69, 0.5), (69, 0.5), (69, 0.5), (67, 2.0),
+            (65, 0.5), (65, 0.5), (65, 0.5), (65, 0.5), (64, 1.0), (64, 1.0),
+            (62, 0.5), (62, 0.5), (62, 0.5), (62, 0.5), (60, 2.0),
+        ];
+        let mut t = 0.0;
+        let notes: Vec<Note> = line.iter().map(|&(pitch, len)| {
+            let n = Note::new(pitch, t, len, 96);
+            t += len;
+            n
+        }).collect();
+        let (id, clip) = {
+            let mut s = lock(&st.session).unwrap();
+            (s.project.alloc_id(), s.project.alloc_id())
+        };
+        let mut track = Track::new(id, "Melodie", TrackKind::Instrument);
+        track.instrument = Some(sound::default_instrument(InstrumentKind::Woodwind));
+        track.clips.push(Clip { id: clip, name: "Entchen".into(), start_beats: 4.0, source: ClipSource::Notes { length_beats: 20.0, notes } });
+        st.execute(Command::AddTrack { track, index: None }, false).unwrap();
+        id
+    }
+
+    #[test]
+    fn a_melody_gets_its_key_and_an_accompaniment_that_ends_on_the_tonic() {
+        let st = AppState::new();
+        let mel = entchen(&st);
+        let v = melody_view(&st, mel, None).unwrap();
+        assert_eq!((v.keys[0].key.key.tonic, v.keys[0].key.key.minor), (0, false), "{:?}", v.keys);
+        assert_eq!((v.start_beats, v.end_beats, v.notes, v.out_of_key), (4.0, 24.0, 27, 0));
+        assert!(v.foreign.is_empty() && !v.pentatonic && v.windows.is_empty());
+        // one chord per bar, in the melody's key: tonic first and last
+        let a = accompany(&st, mel, None, None, Style::Einfach, 4.0).unwrap();
+        assert_eq!(a.key.name, Key { tonic: 0, minor: false, confidence: 1.0 }.name());
+        let romans: Vec<&str> = a.slots.iter().map(|s| s.info.roman.as_str()).collect();
+        assert_eq!((romans.len(), romans[0], romans[4]), (5, "I", "I"), "{romans:?}");
+        assert_eq!(a.slots[0].start_beats, 4.0);
+        assert!(a.slots.iter().all(|s| s.alternatives.len() == 3));
+        // written: units in the chord track, the melody stays as it was
+        let chords: Vec<Chord> = a.slots.iter().map(|s| s.info.chord).collect();
+        let (_, w) = write_mode(&st, None, a.slots[0].start_beats, &chords, &a.key.key, 4.0, None, "test", false).unwrap();
+        assert_ne!(w.track_id, mel);
+        assert_eq!(w.chord_ids.len(), 5);
+        // by hand: what fits the four A's of bar 2 (the first half; the long G comes after)
+        let fits = melody_fit(&st, mel, None, &a.key.key, Style::Einfach, 8.0, 2.0).unwrap();
+        assert!(["F", "a"].contains(&fits[0].info.name.as_str()), "{:?}", fits.iter().map(|f| (&f.info.name, f.fit)).collect::<Vec<_>>());
+        // a drum track or a track without notes has no melody
+        assert!(melody_view(&st, w.track_id, Some(Id(999))).is_err());
     }
 }

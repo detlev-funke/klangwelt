@@ -11,6 +11,7 @@
 //! * [`webpack`]  – the library package for the web (text index, facet table, chord statistics)
 //! * [`scorezip`] – the ZIP with the scores of a package (written and read entry by entry)
 
+pub mod accompany;
 pub mod analysis;
 pub mod chordstats;
 pub mod counterpoint;

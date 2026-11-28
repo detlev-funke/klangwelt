@@ -161,6 +161,9 @@ Harmony (circle-of-fifths window \"Harmony\"): `analyze_harmony` reads the key a
 suggests continuations and cadences, `preview_chords` plays a progression, `write_chords` voices it in four parts and writes it \
 as notes (track \"Chords\" or trackId) – every chord a unit of its own: its notes share a `chord` number, the timeline moves them together and `analyze_harmony` lists them as `einheiten`; `replace_chord` swaps one in place. Chords with German note names (H = English B, B = English B♭; minor in lower case: a, fis) or as \
 scale degrees (I, ii6, V7, V7/V, I64, N6). For \"write a cadence\": first suggest_chords with cadences:true, then write_chords. \
+For \"accompany my melody\" / \"chords for this tune\": `analyze_melody` finds the key of a single line (candidates, notes outside the key, modulations), \
+`harmonize_melody` finds chords that carry it (one per bar or half bar, style einfach/pop/choral/jazz) and writes them as chord units – then \
+`replace_chord` swaps single ones. \
 With corpus 'barock' or 'bach' the frequencies come only from those pieces.\n\
 Fugue and counterpoint (window \"Fugue\"): the subject is a note clip. `fugue_subject` shows the answer (real/tonal), strettos and \
 transformations; `transform_melody` writes inversion, retrograde, augmentation etc. as a track; `countersubject` creates an invertible \
@@ -648,6 +651,22 @@ fn tools(packs: &[&'static str]) -> Vec<Tool> {
              with another chord, voiced anew in four parts at the same place and length. One undo step.",
             schema(json!({ "trackId": id, "clipId": id, "chordId": { "type": "integer", "minimum": 1 },
                 "chord": { "type": "string", "description": "Chord symbol or scale degree, like in write_chords" }, "key": key_arg.clone() }), &["trackId", "clipId", "chordId", "chord"]), false),
+        tool("analyze_melody", "Analyze melody",
+            "The key of a single melody line (trackId, optionally one clipId): up to three candidates with their fit (0–1, best first), whether it is \
+             pentatonic, the notes outside the best key and – when it modulates – the key window by window (bars). Long notes, notes on strong beats, \
+             notes before rests and the last note count most.",
+            schema(json!({ "trackId": id, "clipId": id }), &["trackId"]), true),
+        tool("harmonize_melody", "Accompany a melody",
+            "Finds chords for a melody (trackId, optionally one clipId) and writes them in four parts as chord units into targetTrackId or the track \
+             \"Chords\" (created if needed), replacing what lies there – one chord per beatsPerChord (default one bar) from the bar of the first note to \
+             the end of the last. Melody notes on strong beats become chord tones, short ones on weak beats may pass; the progression follows the \
+             circle of fifths and closes with a cadence. style: einfach (I IV V vi, default), pop (I V vi IV ii iii), choral (every degree, V7, \
+             secondary dominants), jazz (seventh chords, ii–V). key: default the melody's own. write: false only proposes; every chord comes with the \
+             next best ones for its place (`alternativen`) – swap them with replace_chord. One undo step.",
+            schema(json!({ "trackId": id, "clipId": id, "key": key_arg.clone(),
+                "style": { "enum": ["einfach", "pop", "choral", "jazz"] },
+                "beatsPerChord": { "type": "number", "minimum": 0.5, "maximum": 32, "description": "Duration per chord in beats (default: one bar)" },
+                "targetTrackId": id, "write": { "type": "boolean" }, "preview": { "type": "boolean" } }), &["trackId"]), false),
         tool("preview_chords", "Preview chords",
             "Plays a chord progression in four parts (sound of trackId, otherwise pluck) without changing the project.",
             schema(json!({ "chords": chords_arg, "key": key_arg,
@@ -2520,6 +2539,60 @@ impl<S: AgentShell> Agent<S> {
                     }).collect::<Vec<_>>(),
                 }))
             }
+            "analyze_melody" => {
+                let tid = Id(u64_arg(&args, "trackId")?);
+                let cid = args.get("clipId").and_then(Value::as_u64).map(Id);
+                let v = harmony::melody_view(&st, tid, cid)?;
+                Ok(json!({
+                    "tonarten": v.keys.iter().map(|k| json!({ "tonart": k.key.name, "passt": (k.fit * 100.0).round() / 100.0 })).collect::<Vec<_>>(),
+                    "noten": v.notes, "startBeats": v.start_beats, "endBeats": v.end_beats,
+                    "pentatonisch": v.pentatonic,
+                    "tonartfremd": { "anzahl": v.out_of_key, "toene": v.foreign },
+                    "modulation": v.windows.iter().map(|w| json!({ "vonTakt": w.from_bar, "bisTakt": w.to_bar, "tonart": w.key.name })).collect::<Vec<_>>(),
+                }))
+            }
+            "harmonize_melody" => {
+                let tid = Id(u64_arg(&args, "trackId")?);
+                let cid = args.get("clipId").and_then(Value::as_u64).map(Id);
+                let chosen = match args.get("key").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
+                    Some(s) => Some(kh::parse_key(s).ok_or_else(|| format!("Key \"{s}\" not understood – e.g. \"C-Dur\" (C major), \"a-Moll\" (A minor), \"Es-Dur\" (E♭ major)"))?),
+                    None => None,
+                };
+                let style = match args.get("style").and_then(Value::as_str) {
+                    None | Some("einfach") => klang_music::accompany::Style::Einfach,
+                    Some("pop") => klang_music::accompany::Style::Pop,
+                    Some("choral") => klang_music::accompany::Style::Choral,
+                    Some("jazz") => klang_music::accompany::Style::Jazz,
+                    Some(o) => return Err(format!("style \"{o}\": einfach, pop, choral or jazz")),
+                };
+                let bpb = lock(&st.session)?.project.beats_per_bar as f64;
+                let bpc = args.get("beatsPerChord").and_then(Value::as_f64).unwrap_or(bpb);
+                let target = args.get("targetTrackId").and_then(Value::as_u64).map(Id);
+                if target == Some(tid) {
+                    return Err(tr!("The chords can't go onto the melody's own track – choose another track or none (the track \"Chords\")"));
+                }
+                let a = harmony::accompany(&st, tid, cid, chosen, style, bpc)?;
+                let chords: Vec<kh::Chord> = a.slots.iter().map(|s| s.info.chord).collect();
+                let slots: Vec<Value> = a.slots.iter().map(|s| json!({
+                    "startBeats": s.start_beats, "name": s.info.name, "stufe": s.info.roman, "passt": (s.fit * 100.0).round() / 100.0,
+                    "alternativen": s.alternatives.iter().map(|x| json!({ "name": x.info.name, "stufe": x.info.roman, "passt": (x.fit * 100.0).round() / 100.0 })).collect::<Vec<_>>(),
+                })).collect();
+                let mut r = json!({ "tonart": a.key.name, "akkorde": slots });
+                if args.get("write").and_then(Value::as_bool).unwrap_or(true) && !chords.is_empty() {
+                    let label = tr!("Agent · Chords for the melody");
+                    let start = a.slots[0].start_beats;
+                    let (_, w) = harmony::write_mode(&st, target, start, &chords, &a.key.key, a.beats_per_chord, None, &label, false)?;
+                    self.changed("harmonize_melody", label);
+                    r["ok"] = json!(true);
+                    r["trackId"] = json!(w.track_id);
+                    r["clipId"] = json!(w.clip_id);
+                    r["chordIds"] = json!(w.chord_ids);
+                    if args.get("preview").and_then(Value::as_bool).unwrap_or(false) {
+                        harmony::preview(&st, Some(w.track_id), &chords, &a.key.key, a.beats_per_chord, None)?;
+                    }
+                }
+                Ok(r)
+            }
             "replace_chord" => {
                 let key = self.key_of(&args)?;
                 let (tid, cid) = (Id(u64_arg(&args, "trackId")?), Id(u64_arg(&args, "clipId")?));
@@ -3170,5 +3243,37 @@ mod tests {
         call(&a, "get_project", json!({}));
         let v = a.st().chat_view();
         assert!(v.agent_working && v.agent_connected);
+    }
+
+    #[test]
+    fn a_melody_is_analyzed_and_accompanied_by_the_agent() {
+        let a = agent();
+        let r = call(&a, "execute", json!({ "commands": [
+            { "type": "addTrack", "track": { "ref": "$mel", "name": "Melodie", "kind": "instrument" } },
+            { "type": "addClip", "trackId": "$mel", "clip": { "startBeats": 0, "source": { "type": "notes", "lengthBeats": 20,
+                "notes": "C4 0.5 · D4 · E4 · F4 · G4 1 · G4 · A4 0.5 · A4 · A4 · A4 · G4 2 · A4 0.5 · A4 · A4 · A4 · G4 2 · F4 0.5 · F4 · F4 · F4 · E4 1 · E4 · D4 0.5 · D4 · D4 · D4 · C4 2" } } }
+        ] }));
+        let mel = r["ids"]["$mel"].as_u64().unwrap();
+        let k = call(&a, "analyze_melody", json!({ "trackId": mel }));
+        assert_eq!(k["tonarten"][0]["tonart"], json!(Key { tonic: 0, minor: false, confidence: 1.0 }.name()), "{k}");
+        assert_eq!(k["tonartfremd"]["anzahl"], json!(0));
+        // only a proposal: nothing written
+        let before = tracks(&a);
+        let p = call(&a, "harmonize_melody", json!({ "trackId": mel, "write": false }));
+        assert_eq!(tracks(&a), before);
+        assert_eq!(p["akkorde"].as_array().unwrap().len(), 5, "{p}");
+        assert_eq!(p["akkorde"][0]["stufe"], json!("I"));
+        assert_eq!(p["akkorde"][4]["stufe"], json!("I"));
+        assert_eq!(p["akkorde"][1]["alternativen"].as_array().unwrap().len(), 3);
+        // written: half-bar chords in the track "Chords", jazz style has sevenths
+        let w = call(&a, "harmonize_melody", json!({ "trackId": mel, "style": "jazz", "beatsPerChord": 2 }));
+        assert_eq!(w["ok"], json!(true));
+        assert_ne!(w["trackId"], json!(mel));
+        assert_eq!(w["chordIds"].as_array().unwrap().len(), 10, "{w}");
+        assert!(w["akkorde"].as_array().unwrap().iter().any(|c| c["stufe"].as_str().unwrap_or("").contains('⁷')), "{w}");
+        assert_eq!(tracks(&a), before + 1);
+        // not onto the melody itself, and only known styles
+        assert!(Handler::call(&a, "harmonize_melody", json!({ "trackId": mel, "targetTrackId": mel })).is_err());
+        assert!(Handler::call(&a, "harmonize_melody", json!({ "trackId": mel, "style": "polka" })).is_err());
     }
 }

@@ -1106,6 +1106,29 @@ recording.
   "make room" (all clips from that point onward move, note clips spanning the
   point get longer, notes after it move along, notes spanning the point end
   there) and the chords in the gap – one undo step.
+* **Accompaniment for a melody** (`klang_music::accompany`, `crates/klang-app/src/harmony.rs`
+  `melody_view` / `accompany` / `melody_fit`, commands `melody_view`, `melody_accompany`,
+  `melody_fit`, agent tools `analyze_melody`, `harmonize_melody`):
+  * **Key of a line** (`melody_keys`): a pitch-class histogram where long notes, notes on strong
+    beats and notes before rests weigh more and the last note pulls hard, correlated with the
+    Krumhansl profiles of all 24 keys (+ last note on the tonic, first on tonic or dominant): the
+    three best with their fit, the notes outside the best key, pentatonic (at most five pitch
+    classes carry it), and four-bar windows – another key there only when it explains the window
+    clearly better (0.15) than the line's own; a rest under two bars joins the window before.
+  * **Chords** (`harmonize`): one per slot (a bar, half a bar …) from the bar of the first note to
+    the end of the last. Every chord of the style's stock (`Style`: Einfach I IV V vi, Pop, Choral
+    with V⁷ and secondary dominants, Jazz with seventh chords and ii–V) gets a fit per slot (`fit`:
+    melody notes as chord tones, weighted by length and metre; short notes on weak beats may pass,
+    held-over notes count like weak ones); between slots the step score comes from
+    `harmony::suggest`. A Viterbi search finds the best progression; it opens on the tonic, closes on
+    it (more so when the melody does), wants the dominant before the end and no unresolved
+    secondary dominant last. Per slot the three next best chords come along (`alternatives`).
+  * **App:** the melody is a pitched track (or one clip) that isn't the chord track; `accompany` only
+    proposes, the UI and the agent write it with `write_mode` (overwrite, never onto the melody's own
+    track) as chord units – the Harmony window then binds the progression to them. For the picked
+    chord `melody_fit` lists the style's chords by fit there ("Fits the melody here", click =
+    candidate, double-click = swap). The window's section shows the melody's key chips (click = work
+    in that key), out-of-key notes, pentatonic and modulations, refreshed with the notes.
 
 * **`klang_music::harmony`** – theory in the core, shared by UI and
   agent:

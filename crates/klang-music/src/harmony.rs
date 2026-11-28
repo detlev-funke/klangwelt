@@ -212,6 +212,12 @@ pub fn chord_name(ch: &Chord, key: &Key) -> String {
     s
 }
 
+/// A pitch class spelled in a key with German note names, like the chord names ("Fis", "B", "Gis").
+pub fn note_name_in(pc: u8, key: &Key) -> String {
+    let (deg, _) = degree_of(offset(pc % 12, key), key.minor);
+    spell(pc % 12, tonic_letter(key) + deg)
+}
+
 fn in_key(pc: u8, key: &Key) -> bool {
     let o = offset(pc, key);
     if key.minor { MINOR_SET.contains(&o) } else { MAJOR_STEPS.contains(&o) }

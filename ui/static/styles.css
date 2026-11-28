@@ -1077,6 +1077,13 @@ a.set-option { color: var(--muted); text-decoration: none; }
 .hc-lib { display: inline; }
 .hc-lib .btn { margin-left: 6px; vertical-align: middle; }
 .hc-sketch { display: flex; flex-direction: column; gap: 6px; }
+.hc-melody { display: flex; flex-direction: column; gap: 6px; }
+.hc-mel-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.hc-mel-track { max-width: 14em; }
+.hc-mel-fit { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.hc-mel-fit:empty { display: none; }
+.hc-chip.hc-mkey.on, .hc-chip.hc-fit.on { border-color: rgba(110, 231, 216, .6); background: rgba(110, 231, 216, .1); }
+.hc-chip em { font-style: normal; font-size: 10.5px; color: var(--muted); }
 .hc-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .hc-chip { display: inline-flex; align-items: baseline; gap: 5px; padding: 4px 9px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--line-2); color: var(--text); cursor: pointer; font: inherit; }
 .hc-chip b { font-size: 13px; }

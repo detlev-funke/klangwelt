@@ -992,6 +992,53 @@ export interface WrittenChords {
   chordIds: number[];
 }
 
+/** A key a melody may be in (melody_view). */
+export interface MelodyKey extends HarmonyKey {
+  /** How well the melody's notes fit the key (0…1). */
+  fit: number;
+}
+
+/** What a melody says about its key (melody_view). */
+export interface MelodyView {
+  trackId: number;
+  notes: number;
+  /** From the bar of the first note to the end of the bar of the last one (beats). */
+  startBeats: number;
+  endBeats: number;
+  /** Best first, at most three. */
+  keys: MelodyKey[];
+  /** At most five pitch classes carry the line. */
+  pentatonic: boolean;
+  /** Notes outside the best key, and their names (German, spelled in the key). */
+  outOfKey: number;
+  foreign: string[];
+  /** The key bar window by window – only when the melody modulates. */
+  windows: Array<{ fromBar: number; toBar: number; key: HarmonyKey }>;
+}
+
+/** How rich an accompaniment gets: I IV V vi … seventh chords and ii–V. */
+export type AccompanyStyle = "einfach" | "pop" | "choral" | "jazz";
+
+/** A chord and how well it carries the melody there (1 = every weighty note a chord tone, below 0 = clashes). */
+export interface FitChord extends ChordInfo {
+  fit: number;
+}
+
+/** One chord of an accompaniment with the next best ones for its place. */
+export interface AccompanySlot extends FitChord {
+  startBeats: number;
+  lengthBeats: number;
+  alternatives: FitChord[];
+}
+
+/** Chords proposed for a melody (melody_accompany) – harmony_place writes them. */
+export interface Accompaniment {
+  key: HarmonyKey;
+  style: AccompanyStyle;
+  beatsPerChord: number;
+  slots: AccompanySlot[];
+}
+
 export interface ChatMessage {
   id: number;
   from: "user" | "agent";

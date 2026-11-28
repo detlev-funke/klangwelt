@@ -15,6 +15,10 @@
 // the timeline shows up here at once. Without one, the progression follows the playhead
 // (the chords of the piece up to that point) and the first chord added starts a clip
 // in the target track – inserting (everything after it moves back) or replacing what follows.
+// "Accompany a melody": the key of a melody track (candidates, notes outside the key,
+// modulations), "Chords for the melody" writes chords that carry it (style: simple … jazz)
+// as chord units – then the progression edits them live, and for the picked chord it shows
+// which chords fit the melody there.
 
 import { backend } from "../bridge.js";
 import { chordName, keyText } from "../spelling.js";
@@ -25,7 +29,7 @@ import { chordIndexAt, harmonyFocus, harmonyKey, harmonyLine, watchHarmonyLine }
 import { effect } from "../signals.js";
 import { language, plural, t } from "../i18n.js";
 import { openInLibrary } from "./library.js";
-import type { CadencePath, Chord, ChordInfo, ChordSuggestion, HarmonyExample, HarmonyView, KeySpec, Mood, Note, Snapshot, SuggestCategory, SuggestResult, Track } from "../types.js";
+import type { AccompanyStyle, CadencePath, Chord, ChordInfo, ChordSuggestion, FitChord, HarmonyExample, HarmonyView, KeySpec, MelodyView, Mood, Note, Snapshot, SuggestCategory, SuggestResult, Track } from "../types.js";
 
 interface SketchItem extends ChordInfo {
   /** already in the track (read from the clip or written) */
@@ -92,7 +96,28 @@ const st = {
   insertMode: "einfuegen" as "einfuegen" | "ersetzen",
   /** Index of the current chord in the progression (null = the last) – suggestions continue from it */
   current: null as number | null,
+  /** Accompaniment: the melody track (null = automatic) and how rich the chords get */
+  melodyTrack: null as number | null,
+  style: "einfach" as AccompanyStyle,
 };
+
+/** Tracks that can carry a melody: pitched instrument tracks with notes, not the chord track. */
+function melodyTracks(): Track[] {
+  return melodicTracks().filter((t) => !isChordTrack(t.name) && t.clips.some((c) => c.source.type === "notes" && c.source.notes.length > 0));
+}
+
+/** The last melody picked automatically (stays while it exists). */
+let autoMelody: number | null = null;
+
+/** The melody to accompany: chosen, otherwise the selected clip's track, otherwise the one before, otherwise the first. */
+function melodyTrackId(): number | null {
+  const all = melodyTracks();
+  if (st.melodyTrack != null && all.some((t) => t.id === st.melodyTrack)) return st.melodyTrack;
+  const sel = selection.peek();
+  const picked = all.find((t) => t.id === sel?.trackId) ?? all.find((t) => t.id === autoMelody) ?? all[0];
+  autoMelody = picked?.id ?? null;
+  return autoMelody;
+}
 /** currently shown with the mouse (takes precedence over the pinned one) */
 let hover: Overlay | null = null;
 const sameOverlay = (a: Overlay | null, b: Overlay | null) => !!a && !!b && a.kind === b.kind && a.id === b.id;
@@ -309,12 +334,40 @@ export function harmonyPanel(): { el: HTMLElement; update(): void } {
     }));
 
   const field = (label: string, control: HTMLElement) => h("span", { class: "hc-field" }, h("label", {}, label), control);
+
+  // ------------------------------------------------------------ Accompaniment for a melody
+  const melodyBox = h("div", { class: "hc-melody" });
+  const fitsBox = h("div", { class: "hc-mel-fit" });
+  const melSel = h("select", { class: "hc-select hc-mel-track", title: t("The melody to accompany: its notes decide the key and the chords") }) as HTMLSelectElement;
+  melSel.addEventListener("change", () => {
+    st.melodyTrack = melSel.value === "auto" ? null : Number(melSel.value);
+    void loadMelody();
+  });
+  const STYLES: Array<[AccompanyStyle, string, string]> = [
+    ["einfach", t("Simple"), t("I, IV, V, vi – like a folk song")],
+    ["pop", t("Pop"), t("The pop loops: I, V, vi, IV, ii, iii")],
+    ["choral", t("Chorale"), t("Every degree, the dominant seventh, secondary dominants")],
+    ["jazz", t("Jazz"), t("Seventh chords, ii–V, secondary dominants")],
+  ];
+  const styleSeg = h("div", { class: "seg mini hc-style", title: t("How rich the chords for the melody get") });
+  for (const [s, label, tip] of STYLES) {
+    const b = h("button", { class: `seg-btn${st.style === s ? " on" : ""}`, title: tip }, label);
+    b.dataset.style = s;
+    b.addEventListener("click", () => {
+      st.style = s;
+      for (const x of styleSeg.children) x.classList.toggle("on", (x as HTMLElement).dataset.style === s);
+      fitSig = "";
+      void loadFits();
+    });
+    styleSeg.append(b);
+  }
   const pathSection = h("div", { class: "hc-pathsec" },
     h("div", { class: "hc-title", title: t("Multi-step cadences from the current chord – the best path for each cadence type, plus a longer one where available.\nHover: show in the circle · Click: pin") }, t("Paths to a cadence"), pathFrom),
     pathBox);
   const left = h("div", { class: "hc-left" }, circleBox, legend, pathSection);
   const side = h("div", { class: "hc-side" },
     sketchBox,
+    melodyBox,
     h("div", { class: "hc-title" }, t("Continuations"), libLine),
     suggBox,
     h("div", { class: "hc-title" }, t("Cadences")),
@@ -381,6 +434,80 @@ export function harmonyPanel(): { el: HTMLElement; update(): void } {
       notify(errorText(e), "error");
     }
     renderAll();
+  }
+
+  /** What the melody says about its key – refreshed with the notes. */
+  let melody: MelodyView | null = null;
+  let melodyError = "";
+  let melSeq = 0;
+  async function loadMelody(): Promise<void> {
+    const seq = ++melSeq;
+    const id = melodyTrackId();
+    if (id == null) {
+      melody = null;
+      melodyError = "";
+    } else {
+      try {
+        const v = await backend.melodyView(id, null);
+        if (seq !== melSeq) return;
+        melody = v;
+        melodyError = "";
+      } catch (e) {
+        if (seq !== melSeq) return;
+        melody = null;
+        melodyError = errorText(e);
+      }
+    }
+    fitSig = "";
+    renderMelody();
+  }
+
+  /** A key of the melody: the window (and the chords for the melody) work in it. */
+  function useKey(k: KeySpec): void {
+    st.keyChoice = { tonic: k.tonic, minor: k.minor };
+    harmonyKey.value = st.keyChoice;
+    void loadView();
+  }
+
+  /**
+   * Chords for the melody, straight into the target track (or "Chords", never the melody's own
+   * track) as chord units over the whole melody – one undo step; the progression then edits them.
+   */
+  async function accompanyMelody(): Promise<void> {
+    const id = melodyTrackId();
+    if (id == null) return;
+    const bpb = beatsPerBar();
+    const bpc = Math.max(1, st.barsPerChord * bpb);
+    const own = melody?.trackId === id ? melody.keys[0] : undefined;
+    const chosen = st.keyChoice ?? (own ? { tonic: own.tonic, minor: own.minor } : null);
+    try {
+      const a = await backend.melodyAccompany(id, null, chosen, st.style, bpc);
+      const first = a.slots[0];
+      if (!first) return;
+      const target = targetTrackId() === id ? null : targetTrackId();
+      const r = await backend.harmonyPlace(a.key, a.slots.map((s) => s.chord), bpc, first.startBeats, target, null, "ersetzen");
+      snapshot.value = r.snapshot;
+      // the key the chords are in stays – otherwise the estimate would reinterpret them
+      st.keyChoice = { tonic: a.key.tonic, minor: a.key.minor };
+      harmonyKey.value = st.keyChoice;
+      pendingChord = r.written.chordIds[0] ?? null;
+      pendingUntil = performance.now() + 2000;
+      st.sketch = a.slots.map((s, i) => ({ ...s, fixed: true, seed: false, lengthBeats: bpc * 0.98, chordId: r.written.chordIds[i] }));
+      st.current = 0;
+      st.candidate = null;
+      awaiting = { trackId: r.written.trackId, clipId: r.written.clipId };
+      selection.value = { trackId: r.written.trackId, clipId: r.written.clipId };
+      followIx = -2;
+      if (!status.peek().playing) seekToBeat(r.written.startBeats);
+      const where = project()?.tracks.find((x) => x.id === r.written.trackId)?.name ?? t("Chords");
+      notify(plural(a.slots.length,
+        "Chord for the melody written into \"{track}\" from bar {bar} – pick it to swap it for one that fits the melody there",
+        "{n} chords for the melody written into \"{track}\" from bar {bar} – pick one to swap it for one that fits the melody there",
+        { track: where, bar: Math.floor(r.written.startBeats / bpb) + 1 }));
+      void loadView();
+    } catch (e) {
+      notify(errorText(e), "error");
+    }
   }
 
   // ------------------------------------------------------------ Sound
@@ -765,6 +892,7 @@ export function harmonyPanel(): { el: HTMLElement; update(): void } {
       h("label", { class: "check small hc-follow", title: t("During playback and when you set the cursor, the progression picks up the chords at that position (your own new chords stay)") },
         followBox(), t("follows playback position")),
     );
+    void loadFits();
   }
 
   function modeSeg(): HTMLElement {
@@ -1098,15 +1226,112 @@ export function harmonyPanel(): { el: HTMLElement; update(): void } {
     renderSketch();
     renderSuggestions();
     renderPaths();
+    renderMelody();
+  }
+
+  let melSig = "";
+  function renderMelodyTracks(): void {
+    const all = melodyTracks();
+    const auto = melodyTrackId();
+    const sig = `${all.map((x) => `${x.id}:${x.name}`).join(",")}|${st.melodyTrack}|${auto}`;
+    if (sig === melSig && melSel.childElementCount) return;
+    melSig = sig;
+    const autoName = all.find((x) => x.id === auto)?.name;
+    melSel.replaceChildren(
+      h("option", { value: "auto" }, autoName ? t("Automatic ({track})", { track: autoName }) : t("Automatic")),
+      ...all.map((x) => h("option", { value: String(x.id) }, x.name)));
+    melSel.value = st.melodyTrack != null && all.some((x) => x.id === st.melodyTrack) ? String(st.melodyTrack) : "auto";
+  }
+
+  function renderMelody(): void {
+    renderMelodyTracks();
+    const id = melodyTrackId();
+    const v = melody && melody.trackId === id ? melody : null;
+    const k = currentKey();
+    const keys = (v?.keys ?? []).map((c) =>
+      h("button", {
+        class: `hc-chip hc-mkey${c.tonic === k.tonic && c.minor === k.minor ? " on" : ""}`,
+        title: t("{key} fits the melody's notes to {pct} % – click: work in this key", { key: keyName(c), pct: pct(c.fit) }),
+        onclick: () => useKey(c),
+      }, h("b", {}, keyName(c)), h("span", {}, `${pct(c.fit)} %`)));
+    const info: string[] = [];
+    if (v?.pentatonic) info.push(t("pentatonic – five notes carry the line, many chords fit"));
+    if (v && v.outOfKey > 0) info.push(plural(v.outOfKey, "a note outside the key: {notes}", "{n} notes outside the key: {notes}", { notes: v.foreign.map((n) => chordName(n)).join(", ") }));
+    if (v && v.windows.length) info.push(t("modulates: {path}", { path: v.windows.map((w) => t("bars {from}–{to} {key}", { from: w.fromBar, to: w.toBar, key: keyName(w.key) })).join(" → ") }));
+    melodyBox.replaceChildren(
+      h("div", { class: "hc-title" }, t("Accompany a melody"), h("span", { class: "muted" }, ` – ${t("its key and chords that carry it")}`)),
+      h("div", { class: "hc-mel-row" }, field(t("Melody"), melSel), field(t("Style"), styleSeg)),
+      id == null
+        ? h("div", { class: "hint" }, t("No melody yet – play or write one into an instrument track."))
+        : melodyError
+          ? h("div", { class: "hint" }, melodyError)
+          : h("div", { class: "hc-chips hc-mel-keys" }, h("span", { class: "muted" }, t("Key of the melody:")), ...keys),
+      ...(info.length ? [h("div", { class: "hint hc-mel-info" }, info.join(" · "))] : []),
+      h("div", { class: "hc-actions" },
+        h("button", {
+          class: "btn small blue hc-accompany", disabled: !v,
+          title: t("Finds chords that carry the melody – one per chord duration, in the chosen style, closing with a cadence – and writes them into the target track as chords you can move as a whole (one undo step); then the progression edits them live"),
+          onclick: () => void accompanyMelody(),
+        }, t("Chords for the melody"))),
+      fitsBox);
+    void loadFits();
+  }
+
+  /** For the picked chord of a live progression: which chords fit the melody there. */
+  let fitSeq = 0;
+  let fitSig = "";
+  async function loadFits(): Promise<void> {
+    const id = melodyTrackId();
+    const c = cur();
+    if (id == null || !melody || !boundClip() || !c || c.startBeats == null) {
+      fitSig = "";
+      fitsBox.replaceChildren();
+      return;
+    }
+    const start = c.startBeats;
+    const len = Math.max(0.5, nextStart(c) - start);
+    const k = currentKey();
+    const sig = `${id}|${melSeq}|${start}|${len}|${c.chordId}|${c.name}|${k.tonic}${k.minor}|${st.style}`;
+    if (sig === fitSig) return;
+    fitSig = sig;
+    const seq = ++fitSeq;
+    try {
+      const fits = await backend.melodyFit(id, null, k, st.style, start, len);
+      if (seq !== fitSeq) return;
+      renderFits(fits.filter((f) => f.fit > 0).slice(0, 5), c);
+    } catch {
+      fitsBox.replaceChildren();
+    }
+  }
+
+  function renderFits(fits: FitChord[], c: ChordInfo): void {
+    if (!fits.length) {
+      fitsBox.replaceChildren();
+      return;
+    }
+    fitsBox.replaceChildren(
+      h("span", { class: "muted", title: t("Chords of the style that carry the melody under the picked chord, best first") }, t("Fits the melody here:")),
+      ...fits.map((f) => h("button", {
+        class: `hc-chip hc-fit${same(f.chord, c.chord) ? " on" : ""}`,
+        title: t("{chord} carries {pct} % of the melody here – click: listen, double-click: put it in instead of {current}", { chord: chordName(f.name), pct: pct(Math.max(0, f.fit)), current: chordName(c.name) }),
+        // only listening: a candidate in the progression would move this row under the second click
+        onclick: () => {
+          const prev = st.sketch[curIndex() - 1]?.chord;
+          void preview(prev ? [prev, f.chord] : [f.chord], 0.5);
+        },
+        ondblclick: () => void replaceCurrent(f),
+      }, h("b", {}, chordName(f.name)), h("span", {}, f.roman), h("em", {}, `${pct(Math.max(0, f.fit))} %`))));
   }
 
   // ------------------------------------------------------------ Lifecycle
 
   let lastSnap: Snapshot | null = null;
   let timer = 0;
+  let melTimer = 0;
   renderSketch();
   renderCircle();
   void loadView();
+  void loadMelody();
   // Load the chord progression of the piece; the progression follows the playhead
   watchHarmonyLine();
   harmonyKey.value = st.keyChoice;
@@ -1221,9 +1446,15 @@ export function harmonyPanel(): { el: HTMLElement; update(): void } {
     update() {
       const snap = snapshot.peek();
       renderTargets();
+      renderMelodyTracks();
       if (snap !== lastSnap) {
         const first = lastSnap === null;
         lastSnap = snap;
+        // the melody's key follows its notes (throttled like the estimate)
+        if (!first) {
+          clearTimeout(melTimer);
+          melTimer = window.setTimeout(() => void loadMelody(), 600);
+        }
         // Estimated key follows the notes (throttled, editing produces many snapshots)
         if (!first && !st.keyChoice) {
           clearTimeout(timer);

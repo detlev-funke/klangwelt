@@ -1013,7 +1013,10 @@ export function harmonyPanel(): { el: HTMLElement; update(): void } {
       renderSketch();
     }, 1600);
     void place(steps).then((ok) => {
-      if (ok) notify(plural(steps.length, "{what}: {n} chord into the track", "{what}: {n} chords into the track", { what }));
+      if (!ok) return;
+      // the buttons sit far below – the progression comes into view with its new chords
+      sketchBox.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      notify(plural(steps.length, "{what}: {n} chord into the track", "{what}: {n} chords into the track", { what }));
     });
   }
 

@@ -32,6 +32,7 @@ pub mod stretch;
 pub mod synth;
 pub mod tracker;
 pub mod util;
+pub mod wind;
 
 #[cfg(test)]
 pub(crate) mod testutil {

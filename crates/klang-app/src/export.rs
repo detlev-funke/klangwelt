@@ -8,7 +8,7 @@
 
 use crate::flac;
 use crate::state::{AppState, CmdResult};
-use klang_core::{ClipSource, Id, InstrumentKind, Project, Track};
+use klang_core::{ClipSource, Id, Instrument, InstrumentKind, Project, Track};
 use klang_i18n::tr;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -307,9 +307,25 @@ fn meta(kind: u8, data: &[u8]) -> Vec<u8> {
     v
 }
 
-/// General MIDI program matching the instrument (drums: channel 10).
-fn gm_program(kind: InstrumentKind) -> Option<u8> {
-    match kind {
+/// General MIDI program matching the instrument (drums: channel 10); wind instruments by
+/// their starting point (trumpet, trombone, flute, clarinet …).
+fn gm_program(inst: &Instrument) -> Option<u8> {
+    let preset = inst.preset.as_str();
+    match inst.kind {
+        InstrumentKind::Brass => Some(match preset {
+            "Posaune" => 57, // Trombone
+            "Tuba" => 58,
+            "Horn" => 60, // French Horn
+            "Big Band" => 61, // Brass Section
+            _ => 56, // Trumpet (also flugelhorn)
+        }),
+        InstrumentKind::Woodwind => Some(match preset {
+            "Klarinette" => 71, // Clarinet
+            "Oboe" => 68,
+            "Saxofon" => 65, // Alto Sax
+            "Fagott" => 70, // Bassoon
+            _ => 73, // Flute
+        }),
         InstrumentKind::Pluck => Some(25),       // Steel Guitar
         InstrumentKind::Bass => Some(38),        // Synth Bass 1
         InstrumentKind::Organ => Some(19),       // Church Organ
@@ -364,7 +380,7 @@ pub fn midi(project: &Project, range: Option<(f64, f64)>) -> CmdResult<Vec<u8>> 
             continue;
         }
         let mut head = vec![(0, 0, meta(0x03, t.name.as_bytes()))];
-        if let Some(p) = gm_program(inst.kind) {
+        if let Some(p) = gm_program(inst) {
             head.push((0, 0, vec![0xC0 | ch, p]));
         }
         events.splice(0..0, head);

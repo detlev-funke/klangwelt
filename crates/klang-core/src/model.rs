@@ -172,6 +172,10 @@ pub enum InstrumentKind {
     /// Synthesizer for pads and long sounds: oscillators with detuning,
     /// filter and drawn curves (volume, brightness, pulse)
     Synth,
+    /// Brass: trumpet, flugelhorn, trombone, horn, tuba
+    Brass,
+    /// Woodwinds: flute, clarinet, oboe, saxophone, bassoon
+    Woodwind,
 }
 
 /// Sound generator of an instrument track. The parameters have descriptive names

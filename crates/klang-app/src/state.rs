@@ -1523,6 +1523,7 @@ fn clip_cost(track: &Track, notes: &[Note], length_beats: f64) -> f64 {
         InstrumentKind::Harpsichord => 2.5,
         InstrumentKind::Pluck => 1.5,
         InstrumentKind::Organ | InstrumentKind::Bass => 1.0,
+        InstrumentKind::Brass | InstrumentKind::Woodwind => 1.3,
         InstrumentKind::Drums => 0.6,
     };
     let sounding: f64 = notes.iter().filter(|n| n.start_beats < length_beats).map(|n| n.length_beats.min(length_beats - n.start_beats)).sum();

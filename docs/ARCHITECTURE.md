@@ -1222,7 +1222,7 @@ recording.
   and a strip in the ruler.
 
 ### d) Sound workshop
-* Six instruments (`InstrumentKind`), each with self-explanatory parameters,
+* Eight instruments (`InstrumentKind`), each with self-explanatory parameters,
   described by `crates/klang-app/src/sound.rs::spec(kind)` – groups, limits,
   words at the ends of the controls, fields, preview patterns. The UI
   (Sound tab, `ui/src/components/sound.ts`) and the agent
@@ -1294,6 +1294,19 @@ recording.
     after the last point the value holds, after release it fades out over
     `ausklang` seconds. The pulse follows the project tempo (`spb`). Presets in
     `VERLAUF_PRESETS`.
+  * **Brass and woodwinds** (`klang_dsp::wind`, `Patch::Wind`; kinds `brass`, `woodwind`):
+    subtractive, built around what makes a tone blown. A PolyBLEP oscillator between saw
+    (conical bore) and square (`hohl`: cylindrical, the clarinet's odd partials) through a
+    24 dB low-pass that opens in octaves with the loudness (`schmettern`: brass much more than
+    woodwinds, plus a little saturation – the blare), capped by the size (`koerper`: large
+    instruments stay dark). Brass weakens its fundamental (a high-pass mix) and lets its bell
+    formant ring out more when blown harder; the lips start slightly flat and settle (`ansatz`),
+    woodwinds speak with a puff of air (chiff). Breath noise (`luft`), a vibrato that sets in
+    after the attack, and for brass a mute (`daempfer`: band-pass, thin and nasal). The
+    instruments are the Character field's starting points – trumpet, flugelhorn, trombone, horn,
+    tuba, big band; flute, clarinet (the hollow sound lives around its place), oboe, saxophone,
+    bassoon – and pick the General MIDI program in the MIDI export. One `WindVoice` serves the
+    live mixer and `render_wind` alike (tested equal).
 * The sound report (`sound::report`) measures the rendered sound
   (fundamental of the kick drum, snare shell, hi-hat brightness, bass pitch
   without sub) and returns a display + words for UI and agent.
@@ -1322,8 +1335,7 @@ recording.
   notes to step + swing. A cymbal on at most two steps is a
   crash, otherwise a ride. New tracks get the genre's Character starting
   point.
-* Planned: modal synthesis (bells, wood, metal), waveguides (wind
-  instruments), effects.
+* Planned: modal synthesis (bells, wood, metal), effects.
 
 ## Agent via MCP
 

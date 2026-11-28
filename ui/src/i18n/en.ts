@@ -192,6 +192,19 @@ const dict: Dict = {
 
   // tuned drums (ui/src/components/sound.ts, timeline.ts, crates/klang-app/src/sound.rs)
   "Tasten": "Keys",
+
+  // brass and woodwinds (crates/klang-app/src/sound.rs, components/tracks.ts)
+  "Trompete": "Trumpet",
+  "Flügelhorn": "Flugelhorn",
+  "Posaune": "Trombone",
+  "Horn": "Horn",
+  "Tuba": "Tuba",
+  "Big Band": "Big Band",
+  "Flöte": "Flute",
+  "Klarinette": "Clarinet",
+  "Oboe": "Oboe",
+  "Saxofon": "Saxophone",
+  "Fagott": "Bassoon",
 };
 
 export default dict;

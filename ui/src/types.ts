@@ -33,7 +33,7 @@ export interface Clip {
 
 export type TrackKind = "audio" | "instrument";
 
-export type InstrumentKind = "pluck" | "drums" | "bass" | "organ" | "harpsichord" | "synth";
+export type InstrumentKind = "pluck" | "drums" | "bass" | "organ" | "harpsichord" | "synth" | "brass" | "woodwind";
 
 /** Curve point: [seconds from note start, value 0…1]. */
 export type CurvePoint = [number, number];

@@ -21,6 +21,7 @@ use crate::keys::{organ_partials, organ_table, HarpsichordParams, OrganParams, T
 use crate::notes::midi_to_hz;
 use crate::pad::{curve_at, gate, level_at, puls_period, SynthParams, Verlauf};
 use crate::synth::{Biquad, NoteSpec, PluckParams, Rng};
+use crate::wind::{self, WindParams, WindVoice};
 use std::collections::HashMap;
 use std::f32::consts::PI;
 use std::sync::Arc;
@@ -34,6 +35,8 @@ pub enum Patch {
     Organ(OrganParams),
     Harpsichord(HarpsichordParams),
     Synth(SynthParams, Verlauf),
+    /// Brass and woodwinds (see [`crate::wind`]).
+    Wind(WindParams),
 }
 
 impl Patch {
@@ -48,6 +51,7 @@ impl Patch {
             Patch::Bass(_) => ((t + 0.2) * sr) as usize,
             Patch::Organ(_) | Patch::Harpsichord(_) => (t * sr) as usize,
             Patch::Synth(_, v) => ((t + v.ausklang.clamp(0.0, 2.0) + 0.05) * sr) as usize,
+            Patch::Wind(_) => ((t + wind::RELEASE_MAX + 0.05) * sr) as usize,
         }
     }
 
@@ -62,6 +66,7 @@ impl Patch {
             Patch::Organ(_) => 0.14,
             Patch::Harpsichord(_) => 0.11,
             Patch::Synth(_, v) => v.ausklang.max(0.02),
+            Patch::Wind(_) => wind::RELEASE_MAX,
         }
     }
 
@@ -103,6 +108,7 @@ impl Patch {
             Patch::Bass(p) => put(3.0, &[p.wellenform, p.filter, p.resonanz, p.anschlag, p.abklingen, p.sub, p.biss, p.glide]),
             Patch::Organ(p) => put(4.0, &[p.subbass, p.prinzipal, p.floete, p.quinte, p.oktave, p.mixtur, p.chiff, p.tremulant]),
             Patch::Harpsichord(p) => put(5.0, &[p.achtfuss, p.vierfuss, p.laute, p.kiel, p.nachklang]),
+            Patch::Wind(p) => put(7.0, &[if p.brass { 1.0 } else { 0.0 }, p.helligkeit, p.schmettern, p.hohl, p.luft, p.ansatz, p.vibrato, p.koerper, p.daempfer]),
             Patch::Synth(p, v) => {
                 put(6.0, &[p.stimmen, p.verstimmung, p.wellenform, p.sub, p.schimmer, p.filter, p.resonanz, p.bewegung, p.tempo, v.ausklang, v.puls as f32, v.pulstiefe]);
                 for curve in [&v.laut, &v.hell] {
@@ -173,6 +179,11 @@ impl Patch {
                 let (laut, hell) = (curve()?, curve()?);
                 (Patch::Synth(p, Verlauf { laut, hell, ausklang: v[9], puls: v[10] as u8, pulstiefe: v[11] }), at)
             }
+            7 => {
+                let v = take(9)?;
+                let p = WindParams { brass: v[0] >= 0.5, helligkeit: v[1], schmettern: v[2], hohl: v[3], luft: v[4], ansatz: v[5], vibrato: v[6], koerper: v[7], daempfer: v[8] };
+                (Patch::Wind(p), 10)
+            }
             _ => return None,
         })
     }
@@ -233,7 +244,7 @@ fn plan(patch: &Patch, notes: &[(f32, f32, f32)]) -> Vec<Plan> {
         Patch::Pluck(_) => seeded(&|i| i * 7919 + 17),
         Patch::Organ(_) => seeded(&|i| i + 1),
         Patch::Harpsichord(_) => seeded(&|i| i * 31 + 5),
-        Patch::Synth(..) => seeded(&|i| i * 7919 + 31),
+        Patch::Synth(..) | Patch::Wind(_) => seeded(&|i| i * 7919 + 31),
         Patch::Drums(kit) => {
             let mut plans = seeded(&|i| i * 7919 + 31);
             let hat_times: Vec<f32> = notes.iter().filter(|n| drums::is_hat(kit, n.2)).map(|n| n.0).collect();
@@ -434,6 +445,7 @@ enum Kind {
     Organ(Organ),
     Pad(Pad),
     Drum(Drum),
+    Wind(WindVoice),
 }
 
 impl Voice {
@@ -473,6 +485,10 @@ impl Voice {
             Patch::Drums(kit) => {
                 let d = Drum::start(kit, n, sr, plan.seed, cut_secs);
                 (d.n, Kind::Drum(d))
+            }
+            Patch::Wind(p) => {
+                let v = WindVoice::start(n, sr, p, plan.seed);
+                (v.len(), Kind::Wind(v))
             }
         };
         Voice { i: 0, end: len.min(limit), table: plan.table, kind }
@@ -546,6 +562,11 @@ impl Voice {
                 }
             }
             (Kind::Drum(v), _) => {
+                for (j, o) in out.iter_mut().enumerate() {
+                    *o = v.sample(i0 + j);
+                }
+            }
+            (Kind::Wind(v), _) => {
                 for (j, o) in out.iter_mut().enumerate() {
                     *o = v.sample(i0 + j);
                 }
@@ -1798,6 +1819,10 @@ mod tests {
         let kit = DrumKit::default();
         let beat = beat();
         assert!(max_diff(&render_mono(&Patch::Drums(kit), &beat, 3.0, SR, 0.5), &drums::render_drums(&beat, 3.0, SR, &kit)) < 1e-6);
+        for brass in [true, false] {
+            let w = WindParams { brass, daempfer: if brass { 0.4 } else { 0.0 }, hohl: if brass { 0.1 } else { 0.7 }, ..Default::default() };
+            assert!(max_diff(&render_mono(&Patch::Wind(w), &notes, total, SR, 0.5), &crate::wind::render_wind(&notes, total, SR, &w)) < 1e-6, "wind, brass {brass}");
+        }
         // tuned hits (an open hi-hat choked by the next one among them)
         let tuned: Vec<NoteSpec> = beat.iter().enumerate().map(|(k, n)| NoteSpec { tune: [0.0, 7.0, -5.0, 12.0][k % 4], ..*n }).collect();
         assert!(max_diff(&render_mono(&Patch::Drums(kit), &tuned, 3.0, SR, 0.5), &drums::render_drums(&tuned, 3.0, SR, &kit)) < 1e-6, "tuned drums");

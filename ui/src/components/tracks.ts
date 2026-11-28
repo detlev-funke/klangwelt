@@ -703,7 +703,7 @@ class KwTracks extends HTMLElement {
       this.#menu.replaceChildren(
         ...(specs.length
           ? specs.map((s) => h("button", { class: "menu-item", title: s.description, onclick: () => pick(s.kind) },
-              h("b", {}, s.name), h("span", {}, s.kind === "drums" ? t("with beat") : s.kind === "bass" ? t("with bass line") : s.kind === "synth" ? t("with chord progression") : t("with arpeggio"))))
+              h("b", {}, s.name), h("span", {}, s.kind === "drums" ? t("with beat") : s.kind === "bass" ? t("with bass line") : s.kind === "synth" ? t("with chord progression") : s.kind === "brass" ? t("with fanfare") : s.kind === "woodwind" ? t("with melody") : t("with arpeggio"))))
           : [h("button", { class: "menu-item", onclick: () => { this.#menu.classList.remove("open"); addTrack("instrument"); } }, h("b", {}, t("Instrument")), h("span", {}, t("Pluck")))]),
       );
     });

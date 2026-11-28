@@ -1,4 +1,4 @@
-//! Sound workshop: instruments (pluck, organ, harpsichord, bass, synth, drums) with their
+//! Sound workshop: instruments (pluck, organ, harpsichord, bass, synth, brass, woodwinds, drums) with their
 //! controls, fields (character, timbre, room), progressions, sound generation,
 //! preview patterns and measurements.
 //!
@@ -15,6 +15,7 @@ use klang_dsp::pad::{render_synth, SynthParams, Verlauf, VERLAUF_PRESETS};
 use klang_dsp::pitch::{detect_pitch, hit_pitches, YinConfig};
 use klang_dsp::synth::{NoteSpec, PluckParams};
 use klang_dsp::util::median;
+use klang_dsp::wind::{render_wind, WindParams};
 use klang_i18n::{tid, tk, tr, trn};
 use serde::{Serialize, Serializer};
 use std::collections::BTreeMap;
@@ -226,6 +227,16 @@ fn charakter_field(kind: InstrumentKind) -> (AxisSpec, AxisSpec, Vec<FieldPreset
             axis(y, tk!("Bite"), [tk!("clean"), tk!("round"), tk!("biting"), tk!("aggressive")]),
             vec![fp(tid!("Finger"), 0.4, 0.3), fp(tid!("Pluck-Bass"), 0.22, 0.6), fp(tid!("Acid"), 0.3, 0.92), fp(tid!("Growl"), 0.82, 0.8), fp(tid!("Sub-Bass"), 0.95, 0.06)],
         ),
+        InstrumentKind::Brass => (
+            axis(x, tk!("Size"), [tk!("small"), tk!("slender"), tk!("broad"), tk!("massive")]),
+            axis(y, tk!("Blare"), [tk!("soft"), tk!("round"), tk!("brilliant"), tk!("blaring")]),
+            vec![fp(tid!("Trompete"), 0.12, 0.72), fp(tid!("Flügelhorn"), 0.28, 0.18), fp(tid!("Posaune"), 0.55, 0.62), fp(tid!("Horn"), 0.7, 0.28), fp(tid!("Tuba"), 0.95, 0.35), fp(tid!("Big Band"), 0.2, 0.96)],
+        ),
+        InstrumentKind::Woodwind => (
+            axis(x, tk!("Size"), [tk!("small"), tk!("slender"), tk!("broad"), tk!("massive")]),
+            axis(y, tk!("Reed"), [tk!("airy"), tk!("pure"), tk!("reedy"), tk!("nasal")]),
+            vec![fp(tid!("Flöte"), 0.15, 0.06), fp(tid!("Klarinette"), 0.45, 0.42), fp(tid!("Oboe"), 0.25, 0.92), fp(tid!("Saxofon"), 0.55, 0.72), fp(tid!("Fagott"), 0.9, 0.62)],
+        ),
     }
 }
 
@@ -238,6 +249,8 @@ fn charakter_default(kind: InstrumentKind) -> (f32, f32) {
         InstrumentKind::Organ => (0.55, 0.3),
         InstrumentKind::Harpsichord => (0.43, 0.5),
         InstrumentKind::Bass => (0.42, 0.5),
+        InstrumentKind::Brass => (0.12, 0.72),
+        InstrumentKind::Woodwind => (0.15, 0.06),
     }
 }
 
@@ -309,6 +322,29 @@ pub fn charakter_params(kind: InstrumentKind, x: f32, y: f32) -> Vec<(&'static s
             ("biss", c01(0.8 * y * y + 0.1 * x * y)),
             ("anschlag", c01(0.35 + 0.55 * y - 0.1 * x)),
         ],
+        // x: trumpet ↔ tuba, y: soft ↔ blaring
+        InstrumentKind::Brass => vec![
+            ("koerper", x),
+            ("schmettern", c01(0.15 + 0.85 * y)),
+            ("helligkeit", c01(0.35 - 0.2 * x + 0.5 * y)),
+            ("ansatz", c01(0.35 + 0.5 * y - 0.2 * x)),
+            ("vibrato", c01(0.12 + 0.18 * (1.0 - y))),
+            ("hohl", c01(0.05 + 0.15 * x * (1.0 - y))),
+            ("luft", c01(0.04 + 0.1 * (1.0 - y))),
+        ],
+        // x: flute ↔ bassoon, y: airy ↔ nasal; the clarinet's hollow sound lives around its place
+        InstrumentKind::Woodwind => {
+            let to_clarinet = ((x - 0.45).powi(2) + (y - 0.42).powi(2)).sqrt();
+            vec![
+                ("koerper", x),
+                ("luft", c01(0.75 - 0.75 * y)),
+                ("hohl", c01(1.0 - 3.0 * to_clarinet)),
+                ("helligkeit", c01(0.15 + 0.6 * y - 0.15 * x)),
+                ("schmettern", c01(0.1 + 0.5 * y)),
+                ("ansatz", c01(0.4 + 0.4 * y)),
+                ("vibrato", c01(0.35 - 0.2 * x)),
+            ]
+        }
     }
 }
 
@@ -586,6 +622,36 @@ fn base_spec(kind: InstrumentKind) -> InstrumentSpec {
             keyboard_previews(),
             vec![],
         ),
+        InstrumentKind::Brass | InstrumentKind::Woodwind => {
+            let brass = kind == InstrumentKind::Brass;
+            let mut params = vec![
+                p("helligkeit", tk!("Brightness"), tid!("Klang"), 0.5, tk!("dark"), tk!("bright"), tk!("How many overtones sound when played softly")),
+                p("schmettern", tk!("Blare"), tid!("Klang"), 0.5, tk!("round"), tk!("blaring"), tk!("How much brighter and edgier the tone gets the louder it is played")),
+                p("hohl", tk!("Hollow"), tid!("Klang"), 0.1, tk!("full"), tk!("hollow"), tk!("Odd overtones like a clarinet (cylindrical bore)")),
+                p("luft", tk!("Breath"), tid!("Klang"), 0.1, tk!("clean"), tk!("airy"), tk!("Breath noise in the tone")),
+                p("koerper", tk!("Size"), tid!("Klang"), 0.25, tk!("small"), tk!("large"), tk!("Body and response: small and bright like a trumpet or flute ↔ large and dark like a tuba or bassoon")),
+                p("ansatz", tk!("Response"), tid!("Ansprache"), 0.55, tk!("soft"), tk!("crisp"), if brass {
+                    tk!("How fast the note speaks – the lips start slightly flat and settle on the pitch")
+                } else {
+                    tk!("How fast the note speaks – with a puff of air at the start")
+                }),
+                p("vibrato", tk!("Vibrato"), tid!("Ansprache"), 0.2, tk!("none"), tk!("wide"), tk!("Vibrato that sets in after the attack")),
+            ];
+            if brass {
+                params.push(p("daempfer", tk!("Brass mute"), tid!("Ansprache"), 0.0, tk!("open bell"), tk!("muted"), tk!("A mute in the bell: thin and nasal, like a muted trumpet")));
+            }
+            (
+                if brass { tk!("Brass") } else { tk!("Woodwinds") },
+                if brass {
+                    tk!("Brass instruments: trumpet, flugelhorn, trombone, horn, tuba – buzzing lips, the tone gets brighter and brassier the louder it is played")
+                } else {
+                    tk!("Woodwinds: flute, clarinet, oboe, saxophone, bassoon – from airy to reedy, with breath and vibrato")
+                },
+                params.into_iter().chain(shaping(0.25, 0.1, 0.35, 0.3)).collect(),
+                vec![pv("tonleiter", tk!("Scale")), pv("akkord", tk!("Chord")), pv("einzelton", tk!("Single note"))],
+                vec![],
+            )
+        }
         InstrumentKind::Synth => (
             tk!("Synth"),
             tk!("Synthesizer for pads and long sounds: detuned oscillators, sub and shimmer, filter – with a drawn envelope (volume, brightness, pulse in time)"),
@@ -640,7 +706,7 @@ pub fn spec(kind: InstrumentKind) -> InstrumentSpec {
 }
 
 pub fn specs() -> Vec<InstrumentSpec> {
-    [InstrumentKind::Pluck, InstrumentKind::Organ, InstrumentKind::Harpsichord, InstrumentKind::Bass, InstrumentKind::Synth, InstrumentKind::Drums]
+    [InstrumentKind::Pluck, InstrumentKind::Organ, InstrumentKind::Harpsichord, InstrumentKind::Bass, InstrumentKind::Synth, InstrumentKind::Brass, InstrumentKind::Woodwind, InstrumentKind::Drums]
         .into_iter()
         .map(spec)
         .collect()
@@ -725,6 +791,23 @@ pub fn drum_kit(inst: Option<&Instrument>) -> DrumKit {
 /// Whether a drum track plays every key by pitch (instead of a drum per drum key).
 pub fn drums_pitched(inst: Option<&Instrument>) -> bool {
     kind_of(inst) == InstrumentKind::Drums && param(inst, KEYS_MODE, 0.0) >= 0.5
+}
+
+/// Sound of a brass or woodwind track (missing controls: the instrument's defaults).
+pub fn wind_params(inst: Option<&Instrument>) -> WindParams {
+    let kind = kind_of(inst);
+    let v = |k: &str| param(inst, k, spec_default(kind, k));
+    WindParams {
+        brass: kind != InstrumentKind::Woodwind,
+        helligkeit: v("helligkeit"),
+        schmettern: v("schmettern"),
+        hohl: v("hohl"),
+        luft: v("luft"),
+        ansatz: v("ansatz"),
+        vibrato: v("vibrato"),
+        koerper: v("koerper"),
+        daempfer: if kind == InstrumentKind::Brass { v("daempfer") } else { 0.0 },
+    }
 }
 
 pub fn bass_params(inst: Option<&Instrument>) -> BassParams {
@@ -835,6 +918,7 @@ pub fn patch(inst: Option<&Instrument>) -> Patch {
         InstrumentKind::Organ => Patch::Organ(organ_params(inst)),
         InstrumentKind::Harpsichord => Patch::Harpsichord(harpsichord_params(inst)),
         InstrumentKind::Synth => Patch::Synth(synth_params(inst), verlauf(inst)),
+        InstrumentKind::Brass | InstrumentKind::Woodwind => Patch::Wind(wind_params(inst)),
     }
 }
 
@@ -893,6 +977,8 @@ pub fn wave_view(inst: &Instrument, spb: f32, columns: usize) -> WaveView {
         }
         InstrumentKind::Bass => (vec![NoteSpec::new(0.0, 1.2, 33.0, 0.95)], 1.6, 1.2, tr!("Note {note}", note = "A1")),
         InstrumentKind::Organ => (vec![NoteSpec::new(0.0, 1.5, 60.0, 0.85)], 2.0, 1.5, tr!("Note {note}", note = "c′")),
+        InstrumentKind::Brass => (vec![NoteSpec::new(0.0, 1.5, 58.0, 0.85)], 2.0, 1.5, tr!("Note {note}", note = "B♭3")),
+        InstrumentKind::Woodwind => (vec![NoteSpec::new(0.0, 1.5, 67.0, 0.8)], 2.0, 1.5, tr!("Note {note}", note = "G4")),
         _ => (vec![NoteSpec::new(0.0, 2.0, 57.0, 0.9)], 2.6, 2.0, tr!("Note {note}", note = "A3")),
     };
     // Overview: half the sample rate is enough (all filters lie below it)
@@ -942,6 +1028,14 @@ pub fn pattern(kind: InstrumentKind) -> Vec<Note> {
         ],
         // Sustained chord (A minor)
         InstrumentKind::Synth => vec![n(57, 0.0, 3.8, 85), n(60, 0.0, 3.8, 80), n(64, 0.0, 3.8, 80)],
+        // A fanfare: rising triad, held top note
+        InstrumentKind::Brass => vec![
+            n(58, 0.0, 0.45, 100), n(62, 0.5, 0.45, 95), n(65, 1.0, 0.7, 105), n(62, 1.75, 0.25, 90), n(65, 2.0, 0.45, 100), n(70, 2.5, 1.4, 115),
+        ],
+        // A flowing line in eighths
+        InstrumentKind::Woodwind => vec![
+            n(67, 0.0, 0.5, 90), n(69, 0.5, 0.5, 85), n(71, 1.0, 0.5, 90), n(74, 1.5, 0.5, 88), n(72, 2.0, 0.5, 85), n(71, 2.5, 0.5, 85), n(69, 3.0, 1.0, 90),
+        ],
         // Broken chords as in a prelude
         InstrumentKind::Harpsichord => vec![
             n(48, 0.0, 2.0, 90), n(52, 0.25, 1.75, 85), n(55, 0.5, 0.25, 85), n(60, 0.75, 0.25, 85), n(64, 1.0, 0.25, 90),
@@ -1006,8 +1100,13 @@ pub fn preview_notes(inst: Option<&Instrument>, key: &str, bpm: f64, shift: f32)
     let spb = (60.0 / bpm) as f32;
     let one = |midi: u8, secs: f32| (vec![NoteSpec::new(0.0, secs * 0.8, midi as f32, 0.95)], secs);
     match kind_of(inst) {
-        InstrumentKind::Pluck | InstrumentKind::Organ | InstrumentKind::Harpsichord => {
-            let base = if kind_of(inst) == InstrumentKind::Organ { 60.0 } else { 57.0 };
+        InstrumentKind::Pluck | InstrumentKind::Organ | InstrumentKind::Harpsichord | InstrumentKind::Brass | InstrumentKind::Woodwind => {
+            let base = match kind_of(inst) {
+                InstrumentKind::Organ => 60.0,
+                InstrumentKind::Brass => 58.0 - 12.0 * (param(inst, "koerper", 0.25) >= 0.8) as u8 as f32,
+                InstrumentKind::Woodwind => 67.0 - 12.0 * (param(inst, "koerper", 0.15) >= 0.75) as u8 as f32,
+                _ => 57.0,
+            };
             let n = |start: f32, dur: f32, iv: f32, vel: f32| NoteSpec::new(start, dur, base + shift + iv, vel);
             match key {
                 "akkord" => {
@@ -1150,6 +1249,7 @@ pub fn report(inst: &Instrument) -> SoundReport {
         InstrumentKind::Organ => report_organ(&organ_params(Some(inst))),
         InstrumentKind::Harpsichord => report_harpsichord(&harpsichord_params(Some(inst))),
         InstrumentKind::Synth => report_synth(&synth_params(Some(inst)), &verlauf(Some(inst))),
+        InstrumentKind::Brass | InstrumentKind::Woodwind => report_wind(&wind_params(Some(inst))),
     };
     let beschreibung = anzeige.iter().map(|m| (m.label.clone(), m.wort.clone())).collect();
     SoundReport { instrument: s.name, params, anzeige, beschreibung, testton }
@@ -1290,6 +1390,28 @@ fn report_synth(p: &SynthParams, v: &Verlauf) -> (Vec<Messung>, String) {
             messung(tk!("Release"), bucket(v.ausklang, [0.6, 2.0], [tk!("short"), tk!("medium"), tk!("long")]), (v.ausklang / 4.0).min(1.0), format!("{:.1} s · {puls}", v.ausklang)),
         ],
         tr!("A minor chord (held for 3 s)"),
+    )
+}
+
+/// Wind: brightness soft and loud (the blare is the difference), breath, how fast it speaks.
+fn report_wind(p: &WindParams) -> (Vec<Messung>, String) {
+    let (midi, name) = if p.brass { (58.0, "B♭3") } else { (67.0, "G4") };
+    let f0 = klang_dsp::notes::midi_to_hz(midi);
+    let play = |vel: f32| render_wind(&[NoteSpec::new(0.0, 1.0, midi, vel)], 1.0, SR, p);
+    let (soft, loud) = (play(0.35), play(1.0));
+    let body = |x: &[f32]| analyze_sound(&x[(0.3 * SR) as usize..(0.9 * SR) as usize], SR);
+    let (fs, fl) = (body(&soft), body(&loud));
+    let attack = analyze_sound(&loud, SR).attack_ms;
+    let bright = fl.centroid_hz / f0;
+    let blare = fl.centroid_hz / fs.centroid_hz.max(1.0);
+    (
+        vec![
+            messung(tk!("Brightness"), bucket(bright, [2.2, 3.6], [tk!("dark"), tk!("balanced"), tk!("bright")]), (bright - 1.0) / 5.0, format!("{:.0} Hz", fl.centroid_hz)),
+            messung(tk!("Blare"), bucket(blare, [1.25, 1.7], [tk!("even"), tk!("growing"), tk!("blaring")]), (blare - 1.0) / 1.5, tr!("soft {soft} Hz → loud {loud} Hz", soft = format!("{:.0}", fs.centroid_hz), loud = format!("{:.0}", fl.centroid_hz))),
+            messung(tk!("Breath"), word3(p.luft, [tk!("clean"), tk!("slightly airy"), tk!("airy")]), p.luft, format!("{:.0}%", fl.flatness * 100.0)),
+            messung(tk!("Response"), bucket(attack, [25.0, 60.0], [tk!("crisp"), tk!("medium"), tk!("soft")]), 1.0 - attack / 120.0, format!("{attack:.0} ms")),
+        ],
+        tr!("Test tone {note} ({hz} Hz)", note = name, hz = format!("{f0:.0}")),
     )
 }
 
@@ -1514,5 +1636,32 @@ mod tests {
             }
             assert!(!pattern(s.kind).is_empty());
         }
+    }
+
+    #[test]
+    fn brass_and_woodwinds_have_their_instruments_as_starting_points() {
+        let preset = |kind: InstrumentKind, name: &str| {
+            let mut inst = default_instrument(kind);
+            let (x, y) = field_preset(kind, "charakter", name).expect(name);
+            apply_field(&mut inst, "charakter", x, y).unwrap();
+            inst.preset = name.into();
+            inst
+        };
+        let centroid = |inst: &Instrument, midi: f32| {
+            let x = render_instrument(Some(inst), &[NoteSpec::new(0.0, 1.0, midi, 0.9)], 1.0, SR);
+            analyze_sound(&x[(0.3 * SR) as usize..(0.8 * SR) as usize], SR).centroid_hz
+        };
+        // the same note: a trumpet is brighter than a tuba, an oboe brighter than a flute
+        assert!(centroid(&preset(InstrumentKind::Brass, "Trompete"), 55.0) > 1.3 * centroid(&preset(InstrumentKind::Brass, "Tuba"), 55.0));
+        assert!(centroid(&preset(InstrumentKind::Woodwind, "Oboe"), 67.0) > 1.3 * centroid(&preset(InstrumentKind::Woodwind, "Flöte"), 67.0));
+        // the clarinet is hollow, the mute only exists for brass
+        assert!(wind_params(Some(&preset(InstrumentKind::Woodwind, "Klarinette"))).hohl > 0.9);
+        assert!(validate_params(InstrumentKind::Brass, &[("daempfer".to_string(), 1.0)].into_iter().collect()).is_ok());
+        assert!(validate_params(InstrumentKind::Woodwind, &[("daempfer".to_string(), 1.0)].into_iter().collect()).is_err());
+        assert!(matches!(patch(Some(&default_instrument(InstrumentKind::Woodwind))), Patch::Wind(WindParams { brass: false, .. })));
+        // the report measures a sounding note
+        let r = report(&preset(InstrumentKind::Brass, "Trompete"));
+        assert_eq!(r.anzeige.len(), 4);
+        assert!(r.testton.contains("B♭3"));
     }
 }

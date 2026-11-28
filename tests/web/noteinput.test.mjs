@@ -329,7 +329,8 @@ test("the shortcut line stays visible right below the last track – at the bott
   });
   w = await where();
   assert.ok(w.lastBottom > w.canvasBottom, "tracks go further than the view");
-  assert.ok(w.visible && w.bottom <= w.canvasBottom && w.canvasBottom - w.bottom < 16, `at the bottom edge: ${JSON.stringify(w)}`);
+  // right above the horizontal scrollbar (12 px) at the bottom edge
+  assert.ok(w.visible && w.bottom <= w.canvasBottom - 12 && w.canvasBottom - w.bottom < 28, `at the bottom edge: ${JSON.stringify(w)}`);
 });
 
 test("no errors in the page", () => {

@@ -12,6 +12,8 @@
 //! was at hand: it is derived from the trumpet by what is published about it (less brassy,
 //! a lower knee, fuller lows). The recordings were made close and on the bell's axis; for
 //! the trumpet their thin lows are met halfway with what is published for trumpets in a room.
+//! The saxophone's spectrum numbers are from `blown_fit` (all its notes at once): its upper
+//! partials come and go as one above the body of the tone – a shelf, not a slope.
 //!
 //! Between the measured instruments the controls blend: brass along its size (trumpet …
 //! tuba), woodwinds by size and breath (flute, oboe, saxophone, bassoon) and by how hollow
@@ -35,6 +37,12 @@ pub struct Voicing {
     pub tilt_curve: f32,
     pub tilt_octave: f32,
     pub tilt_midi: f32,
+    /// How much of that fall is a shelf instead of a straight line (0…1): reached within
+    /// `reach` kHz above the knee – or above the note's own fundamental where that lies
+    /// higher –, beyond which all partials stand back alike (the fall then counts in dB
+    /// rather than dB per kHz). A reed's buzz comes and goes as one.
+    pub shelf: f32,
+    pub reach: f32,
     /// High notes carry their partials further against the fundamental than the envelope has
     /// it (dB per octave of pitch above `tilt_midi`, up to one and a half).
     pub lift: f32,
@@ -57,6 +65,9 @@ pub struct Voicing {
     /// Seconds a hard-tongued note takes to rise, and how much longer a soft one.
     pub rise: f32,
     pub rise_soft: f32,
+    /// How much later than the loudness the brightness comes in the attack (1 = the
+    /// trumpet's; a reed's buzz is there almost at once).
+    pub lag: f32,
     /// Where the pitch starts (cents flat), more per semitone below `low_midi`, seconds until
     /// it is there, and how far it swings over on the way (0…1).
     pub settle: f32,
@@ -93,6 +104,19 @@ pub struct Voicing {
     pub at: [f32; 4],
 }
 
+/// How far a partial at `hz` lies above the knee, as the fall counts it (kHz): in a straight
+/// line – or, with `shelf`, only over the first `reach` kHz (from the knee, or from the
+/// note's fundamental `f0` where that lies higher), beyond which all partials stand back
+/// alike.
+pub fn above(hz: f32, f0: f32, knee: f32, shelf: f32, reach: f32) -> f32 {
+    let straight = (hz - knee).max(0.0) / 1000.0;
+    if shelf <= 0.0 {
+        return straight;
+    }
+    let x = (hz - knee.max(f0)).max(0.0) / 1000.0;
+    straight * (1.0 - shelf) + shelf * (1.0 - (-x / reach.max(1e-3)).exp())
+}
+
 impl Voicing {
     /// The envelope at `hz` (dB; straight lines between the bands).
     pub fn envelope_db(&self, hz: f32) -> f32 {
@@ -114,6 +138,9 @@ impl Voicing {
         Voicing {
             envelope,
             knee_hz: geo(&|v| v.knee_hz),
+            lag: lin(&|v| v.lag),
+            shelf: lin(&|v| v.shelf),
+            reach: lin(&|v| v.reach),
             tilt_soft: geo(&|v| v.tilt_soft),
             tilt_hard: geo(&|v| v.tilt_hard),
             tilt_curve: lin(&|v| v.tilt_curve),
@@ -166,6 +193,9 @@ pub const TRUMPET: Voicing = Voicing {
     tilt_curve: 1.0,
     tilt_octave: 0.84,
     tilt_midi: 60.0,
+    lag: 1.0,
+    shelf: 0.0,
+    reach: 0.3,
     lift: 0.0,
     first_soft: 0.0,
     first_high: 0.0,
@@ -400,15 +430,20 @@ pub const OBOE: Voicing = Voicing {
     ..REED
 };
 
-/// Alto saxophone.
+/// Alto saxophone: a body below 600 Hz, and all the partials above it as one – the fall is
+/// a shelf (in dB: 13.5 blown hard, 38.5 at the softest), there almost with the attack.
 pub const SAX: Voicing = Voicing {
-    envelope: [-25.7, -21.7, -17.7, -13.7, -9.7, -9.2, -0.9, 0.0, -3.7, -1.9, -6.8, -13.3, -16.1, -18.6, -20.1, -18.6, -20.9, -17.0, -18.6, -22.4, -22.4, -22.4, -23.0, -25.0, -30.0, -40.0],
-    knee_hz: 522.0,
-    lift: 8.0,
-    tilt_soft: 10.0,
-    tilt_hard: 5.6,
-    tilt_curve: 1.5,
-    tilt_octave: 0.95,
+    envelope: [-28.4, -24.4, -20.4, -16.4, -12.4, -8.0, -0.9, -0.4, -3.7, 0.0, -4.5, -10.9, -6.4, -4.6, -5.3, -3.4, -9.1, -6.7, -12.6, -23.0, -27.4, -26.0, -32.3, -35.2, -40.2, -43.2],
+    knee_hz: 600.0,
+    shelf: 1.0,
+    reach: 0.3,
+    lag: 0.2,
+    lift: 5.8,
+    first_soft: 6.3,
+    tilt_soft: 38.5,
+    tilt_hard: 13.5,
+    tilt_curve: 1.8,
+    tilt_octave: 1.0,
     tilt_midi: 62.0,
     uneven_db: 4.0,
     rise: 0.022,
@@ -427,7 +462,7 @@ pub const SAX: Voicing = Voicing {
     loud_midi: 62.0,
     at: [0.4995, 0.46, 0.688, 0.21],
     vib_depth: 1.0,
-    warm: 0.8,
+    warm: 0.5,
     ..REED
 };
 
@@ -501,14 +536,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_fall_is_a_straight_line_or_a_shelf() {
+        // straight: kHz above the knee, whatever the note
+        assert_eq!(above(2400.0, 220.0, 1400.0, 0.0, 0.3), 1.0);
+        assert_eq!(above(900.0, 220.0, 1400.0, 0.0, 0.3), 0.0);
+        // a shelf: nothing below the knee, soon all of it, and no more however far above
+        assert_eq!(above(500.0, 185.0, 600.0, 1.0, 0.3), 0.0);
+        assert!((above(900.0, 185.0, 600.0, 1.0, 0.3) - 0.632).abs() < 0.01);
+        assert!(above(2000.0, 185.0, 600.0, 1.0, 0.3) > 0.98 && above(9000.0, 185.0, 600.0, 1.0, 0.3) <= 1.0);
+        // a note above the knee keeps its fundamental: the shelf counts from there
+        assert_eq!(above(880.0, 880.0, 600.0, 1.0, 0.3), 0.0);
+        assert!(above(1760.0, 880.0, 600.0, 1.0, 0.3) > 0.9);
+    }
+
+    #[test]
     fn the_places_in_the_sound_window_are_the_measured_instruments() {
         let near = |a: &Voicing, b: &Voicing| (a.knee_hz / b.knee_hz - 1.0).abs() < 0.02 && (a.tilt_soft - b.tilt_soft).abs() < 0.3 && (a.envelope[10] - b.envelope[10]).abs() < 0.3;
         assert!(near(&brass(0.12), &TRUMPET) && near(&brass(0.55), &TROMBONE) && near(&brass(0.95), &TUBA) && near(&brass(0.0), &TRUMPET));
         // woodwinds: the controls as their starting points set them (size, breath, hollow)
         assert!(near(&woodwind(0.15, 0.705, 0.0), &FLUTE), "flute");
         assert!(near(&woodwind(0.25, 0.06, 0.0), &OBOE), "oboe");
+        assert!(near(&woodwind(0.55, 0.21, 0.0), &SAX), "saxophone");
         assert!(near(&woodwind(0.9, 0.285, 0.0), &BASSOON), "bassoon");
         assert!(near(&woodwind(0.45, 0.435, 1.0), &CLARINET), "clarinet");
+        // the saxophone's shelf and its quick buzz stay its own
+        assert!(woodwind(0.55, 0.21, 0.0).shelf > 0.99 && woodwind(0.15, 0.705, 0.0).shelf < 0.001 && woodwind(0.45, 0.435, 1.0).shelf == 0.0);
+        assert!(woodwind(0.55, 0.21, 0.0).lag < 0.21 && woodwind(0.25, 0.06, 0.0).lag > 0.999 && brass(0.12).lag == 1.0);
         // in between: something of both
         let mid = brass(0.4);
         assert!(mid.knee_hz < FLUGELHORN.knee_hz && mid.knee_hz > TROMBONE.knee_hz);

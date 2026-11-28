@@ -1335,6 +1335,17 @@ recording.
       A clarinet's even partials are missing below 900 Hz in its low register; a flute's and
       a clarinet's fundamental stands out when played softly; high woodwind notes carry
       their partials further against the fundamental (`lift`).
+      A **saxophone** does not get brighter along a slope: below about 600 Hz it has its
+      body (the first partial, on low notes the first three), and everything above comes
+      and goes as one – 15 dB down when blown hard, 30 when played softly, on all notes
+      alike. Its fall is therefore a **shelf** (`Voicing::shelf`, `reach`,
+      `voicing::above`): reached within 0.3 kHz above the knee (or above the fundamental
+      where that lies higher), beyond which all partials stand back by the same amount;
+      what is left of the slope lies in its envelope. And its buzz is there almost at
+      once (`Voicing::lag`: the brightness follows the loudness five times as fast as a
+      trumpet's – measured: the upper partials are 10 ms behind the first, not 50).
+      With a straight fall fitted to the same notes the saxophone was half as bright as
+      the recordings and was heard as beside the mark.
     - **The room** (`room_db`, `Voicing::warm`): the recordings were made close and on the
       instrument's axis – thin lows, bright highs. As a room gives an instrument back, the
       lows are fuller and the highs milder (about 2 dB per octave around 1 kHz, by the
@@ -1376,7 +1387,11 @@ recording.
       to use, never in the repository) and analyses recordings and model alike:
       `blown_survey` prints what a voicing is made of (knee, fall per dynamic and octave,
       the envelope as a table, the attack, the pitch as it settles, wander, noise, even
-      against odd), `blown_reference` compares note by note, `blown_side_by_side` writes
+      against odd), `blown_fit` finds the spectrum numbers of a voicing from all notes at
+      once (least squares over the partials that stand clear of the noise: the envelope,
+      the fall for pp, mf and ff, `lift`, `first_soft` – tried with several knees, falls
+      per octave and shelves; this is where the saxophone's shelf showed),
+      `blown_reference` compares note by note, `blown_side_by_side` writes
       real and model one after the other for the ear. The flugelhorn is derived from the
       trumpet (no recording). `wind_compare` (klang-app) renders every starting point as it
       sounds in the app and checks each phrase for clicks (jumps in the highs, kinks,

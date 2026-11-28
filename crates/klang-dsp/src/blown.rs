@@ -10,7 +10,9 @@
 //!   [`Voicing`];
 //! * above the envelope's knee the partials fall in a straight line of **decibels per
 //!   kilohertz**, and how steep depends on how loud the note is and how high (a trumpet:
-//!   softly 15 dB per kHz, blown hard 5; an octave up a sixth less);
+//!   softly 15 dB per kHz, blown hard 5; an octave up a sixth less) – a saxophone's upper
+//!   partials all stand back by the same amount instead, above the body of its tone (a shelf,
+//!   [`crate::voicing::above`]);
 //! * the spectrum follows the loudness **of the moment** – it opens in the attack (the lows
 //!   first), follows every swell and closes at the end;
 //! * a clarinet's even partials are missing down low, a flute's fundamental stands out;
@@ -457,7 +459,7 @@ impl BlownVoice {
                 db += even / (1.0 + (f / 900.0).powi(4));
             }
             env[k] = 10f32.powf(db / 20.0);
-            above[k] = (f - v.knee_hz).max(0.0) / 1000.0;
+            above[k] = crate::voicing::above(f, f0, v.knee_hz, v.shelf, v.reach);
             undo[k] = 1.0 / (tube * hp).max(1e-3);
             let lag = -2.0 * PI * SPREAD_SECS * SPREAD_HZ * (f / SPREAD_HZ).atan() + if k >= 2 { PI * uneven(977.0, k) } else { 0.0 };
             (turn_s[k], turn_c[k]) = lag.sin_cos();
@@ -490,7 +492,7 @@ impl BlownVoice {
             span: held.min(1.2),
             release,
             follow: match start { Start::Tongued => 0.0, Start::Legato => 0.5, Start::Slurred => 0.8 },
-            follow_up: 1.0 - (-dt / (1.8 * v.rise + 0.9 * v.rise_soft * (1.0 - crisp))).exp(),
+            follow_up: 1.0 - (-dt / ((1.8 * v.rise + 0.9 * v.rise_soft * (1.0 - crisp)) * v.lag).max(0.002)).exp(),
             follow_down: 1.0 - (-dt / 0.004).exp(),
             tilt: tilt.clamp(1.5, 60.0),
             per_db: TILT_PER_DB * (v.tilt_soft - v.tilt_hard) / SOFTER_DB,

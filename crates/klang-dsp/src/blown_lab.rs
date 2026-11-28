@@ -571,6 +571,227 @@ fn blown_survey() {
     }
 }
 
+/// Solves A·x = b (Gauss with pivoting; A row by row, n × n).
+fn solve(mut a: Vec<f64>, mut b: Vec<f64>) -> Vec<f64> {
+    let n = b.len();
+    for i in 0..n {
+        let p = (i..n).max_by(|&x, &y| a[x * n + i].abs().total_cmp(&a[y * n + i].abs())).unwrap();
+        if p != i {
+            for j in 0..n {
+                a.swap(i * n + j, p * n + j);
+            }
+            b.swap(i, p);
+        }
+        let d = a[i * n + i];
+        if d.abs() < 1e-12 {
+            continue;
+        }
+        for r in i + 1..n {
+            let f = a[r * n + i] / d;
+            if f != 0.0 {
+                for j in i..n {
+                    a[r * n + j] -= f * a[i * n + j];
+                }
+                b[r] -= f * b[i];
+            }
+        }
+    }
+    let mut x = vec![0.0; n];
+    for i in (0..n).rev() {
+        let s: f64 = (i + 1..n).map(|j| a[i * n + j] * x[j]).sum();
+        let d = a[i * n + i];
+        x[i] = if d.abs() < 1e-12 { 0.0 } else { (b[i] - s) / d };
+    }
+    x
+}
+
+/// One partial of one recorded note as the model would have it: which numbers it is made of
+/// (index, share), what was measured (dB below the note's strongest), how much it counts.
+struct Seen {
+    note: usize,
+    partial: usize,
+    terms: Vec<(usize, f64)>,
+    db: f64,
+    weight: f64,
+}
+
+/// Where the numbers of a fit lie: the envelope's bands, the fall above the knee for pp, mf
+/// and ff, `lift`, `first_soft`, then one level per note.
+const FIT_TILT: usize = voicing::BANDS;
+const FIT_LIFT: usize = FIT_TILT + 3;
+const FIT_FIRST: usize = FIT_LIFT + 1;
+const FIT_NOTE: usize = FIT_FIRST + 1;
+
+/// What a fit cannot find by least squares and tries instead: the knee, how the fall changes
+/// per octave, how much of it is a shelf and how soon that is reached, how far the envelope
+/// moves along with the note.
+#[derive(Clone, Copy)]
+struct Shape {
+    knee: f32,
+    octave: f32,
+    shelf: f32,
+    reach: f32,
+    slide: f32,
+}
+
+/// The partials of all notes that stand clear of the noise, as the model builds them with
+/// this shape (the strong partials count most).
+fn seen(notes: &[(usize, f32, Measure)], velocities: [f32; 3], tilt_midi: f32, s: &Shape) -> Vec<Seen> {
+    let mut out = Vec::new();
+    for (i, (d, midi, m)) in notes.iter().enumerate() {
+        for k in 0..m.partials.len() {
+            if !(m.partials[k] > -58.0 && m.partials[k] > m.noise[k] + 8.0 && (k == 0 || m.partials[k] > m.noise[k - 1] + 8.0)) {
+                continue;
+            }
+            let hz = (k + 1) as f32 * m.f0;
+            let x = (3.0 * (hz * (midi_to_hz(tilt_midi) / m.f0).powf(s.slide) / voicing::BAND0_HZ).log2()).clamp(0.0, (voicing::BANDS - 1) as f32);
+            let b = (x as usize).min(voicing::BANDS - 2);
+            let mut terms = vec![(b, (1.0 - (x - b as f32)) as f64), (b + 1, (x - b as f32) as f64), (FIT_NOTE + i, 1.0)];
+            let above = voicing::above(hz, m.f0, s.knee, s.shelf, s.reach);
+            terms.push((FIT_TILT + d, -(s.octave.powf((midi - tilt_midi) / 12.0) * above) as f64));
+            if k == 0 {
+                terms.push((FIT_LIFT, -((midi - tilt_midi) / 12.0).clamp(0.0, 1.5) as f64));
+                terms.push((FIT_FIRST, (1.0 - velocities[*d]).powi(3) as f64));
+            }
+            out.push(Seen { note: i, partial: k, terms, db: m.partials[k] as f64, weight: (1.0 + (m.partials[k] as f64 + 15.0) / 45.0).clamp(0.1, 1.0) });
+        }
+    }
+    out
+}
+
+/// The numbers that bring the model closest to what was seen (least squares; the envelope
+/// kept smooth where few notes speak), and how far off it stays (dB, weighted) for pp, mf, ff.
+fn fitted(seen: &[Seen], notes: &[(usize, f32, Measure)]) -> (Vec<f64>, [f64; 3]) {
+    let n = FIT_NOTE + notes.len();
+    let (mut a, mut b) = (vec![0.0f64; n * n], vec![0.0f64; n]);
+    for s in seen {
+        for &(i, ci) in &s.terms {
+            b[i] += s.weight * ci * s.db;
+            for &(j, cj) in &s.terms {
+                a[i * n + j] += s.weight * ci * cj;
+            }
+        }
+    }
+    // smooth over the bands, and a little weight on every number so that none floats freely
+    for band in 1..voicing::BANDS - 1 {
+        let terms = [(band - 1, 1.0), (band, -2.0), (band + 1, 1.0)];
+        for &(i, ci) in &terms {
+            for &(j, cj) in &terms {
+                a[i * n + j] += 0.3 * ci * cj;
+            }
+        }
+    }
+    for i in 0..n {
+        a[i * n + i] += 1e-6;
+    }
+    let x = solve(a, b);
+    let (mut off, mut count) = ([0.0f64; 3], [0.0f64; 3]);
+    for s in seen {
+        let model: f64 = s.terms.iter().map(|&(i, c)| c * x[i]).sum();
+        off[notes[s.note].0] += s.weight * (model - s.db).powi(2);
+        count[notes[s.note].0] += s.weight;
+    }
+    (x, [0, 1, 2].map(|d| (off[d] / count[d].max(1e-9)).sqrt()))
+}
+
+/// The spectrum numbers of a voicing from all recorded notes of an instrument at once: the
+/// envelope, the fall above the knee for pp, mf and ff (and the curve between them), how far
+/// the first partial stands back on high notes (`lift`) and forward on soft ones
+/// (`first_soft`) – tried with several knees, changes of the fall per octave, shelves and
+/// slides (each can be named instead), the best in full, with every sixth note as measured
+/// and as the model has it.
+/// KLANG_REF_DIR=<folder> KLANG_REF_INSTRUMENT=sax [KLANG_REF_KNEE=522] [KLANG_REF_OCTAVE=0.8]
+/// [KLANG_REF_SHELF=1] [KLANG_REF_REACH=0.3] [KLANG_REF_SLIDE=0]
+/// cargo test --release -p klang-dsp blown_fit -- --ignored --nocapture
+#[test]
+#[ignore]
+fn blown_fit() {
+    let Ok(dir) = std::env::var("KLANG_REF_DIR") else { return };
+    let which = std::env::var("KLANG_REF_INSTRUMENT").unwrap_or_else(|_| "sax".into());
+    let Some(s) = SOURCES.iter().find(|s| s.name == which) else { return };
+    let (v, velocities) = voicing_for(s.name);
+    let notes = survey_of(&dir, s);
+    if notes.is_empty() {
+        return;
+    }
+    let name = s.name;
+    let tried = |key: &str, values: &[f32]| -> Vec<f32> { std::env::var(key).ok().and_then(|k| k.parse::<f32>().ok()).map_or(values.to_vec(), |k| vec![k]) };
+    let (knees, octaves) = (tried("KLANG_REF_KNEE", &[250.0, 350.0, 450.0, 522.0, 600.0, 700.0, 850.0, 1100.0]), tried("KLANG_REF_OCTAVE", &[0.6, 0.8, 1.0]));
+    let (shelves, reaches, slides) = (tried("KLANG_REF_SHELF", &[0.0, 0.6, 0.85, 1.0]), tried("KLANG_REF_REACH", &[0.15, 0.3, 0.6]), tried("KLANG_REF_SLIDE", &[0.0, 0.2, 0.4, 0.6]));
+    let mut all: Vec<(f64, [f64; 3], Shape)> = Vec::new();
+    for &knee in &knees {
+        for &octave in &octaves {
+            for &shelf in &shelves {
+                for &reach in &reaches {
+                    for &slide in &slides {
+                        if shelf == 0.0 && reach != reaches[0] {
+                            continue;
+                        }
+                        let shape = Shape { knee, octave, shelf, reach, slide };
+                        let (_, off) = fitted(&seen(&notes, velocities, v.tilt_midi, &shape), &notes);
+                        all.push((((off[0] * off[0] + off[1] * off[1] + off[2] * off[2]) / 3.0).sqrt(), off, shape));
+                    }
+                }
+            }
+        }
+    }
+    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let line = |f: &(f64, [f64; 3], Shape)| format!("off by {:.2} dB ({:.1} / {:.1} / {:.1} for pp / mf / ff): knee {:.0} Hz, the fall x{:.1} per octave, shelf {:.2} reached in {:.2} kHz, slide {:.1}", f.0, f.1[0], f.1[1], f.1[2], f.2.knee, f.2.octave, f.2.shelf, f.2.reach, f.2.slide);
+    for f in all.iter().take(12) {
+        eprintln!("{name} FIT {}", line(f));
+    }
+    if let Some(f) = all.iter().find(|f| f.2.shelf == 0.0 && f.2.slide == 0.0) {
+        eprintln!("{name} FIT the best without shelf and slide: {}", line(f));
+    }
+    let shape = all[0].2;
+    let all = seen(&notes, velocities, v.tilt_midi, &shape);
+    let (x, _) = fitted(&all, &notes);
+    // the fall for pp, mf, ff as the voicing has it: hard, soft, and the curve between them
+    let tilt = [x[FIT_TILT], x[FIT_TILT + 1], x[FIT_TILT + 2]];
+    let mut law = (f64::MAX, 0.0, 0.0, 0.0);
+    for step in 5..=40 {
+        let curve = step as f64 / 10.0;
+        let at = |vel: f32| (1.0 - vel as f64).powf(curve);
+        let span = (tilt[0] - tilt[2]) / (at(velocities[0]) - at(velocities[2]));
+        let hard = tilt[2] - span * at(velocities[2]);
+        let miss = (hard + span * at(velocities[1]) - tilt[1]).abs();
+        if miss < law.0 {
+            law = (miss, hard + span, hard, curve);
+        }
+    }
+    eprintln!("{name} FALL pp {:.1}, mf {:.1}, ff {:.1} dB per kHz -> tilt_soft: {:.1}, tilt_hard: {:.1}, tilt_curve: {:.1} (mf off by {:.1})", tilt[0], tilt[1], tilt[2], law.1, law.2, law.3, law.0);
+    eprintln!("{name} FIRST lift: {:.1}, first_soft: {:.1}", x[FIT_LIFT], x[FIT_FIRST]);
+    // the envelope: the bands the notes reach; below them 4 dB down per band, above them 3
+    let mut heard = [0usize; voicing::BANDS];
+    for s in &all {
+        for &(i, c) in &s.terms {
+            if i < voicing::BANDS && c > 0.3 {
+                heard[i] += 1;
+            }
+        }
+    }
+    let first = heard.iter().position(|h| *h >= 3).unwrap_or(0);
+    let last = heard.iter().rposition(|h| *h >= 3).unwrap_or(voicing::BANDS - 1);
+    let mut table: Vec<f64> = x[..voicing::BANDS].to_vec();
+    for b in (0..first).rev() {
+        table[b] = table[b + 1] - 4.0;
+    }
+    for b in last + 1..voicing::BANDS {
+        table[b] = table[b - 1] - 3.0;
+    }
+    let top = table.iter().fold(f64::MIN, |m, v| m.max(*v));
+    eprintln!("{name} TABLE [{}]  (bands {first}…{last} heard)", table.iter().map(|v| format!("{:.1}", v - top)).collect::<Vec<_>>().join(", "));
+    for (i, n) in notes.iter().enumerate().filter(|(_, n)| (n.1 as i32) % 6 == 0) {
+        let shown = n.2.partials.len().min(24);
+        let mut model = vec![f32::NAN; shown];
+        for s in all.iter().filter(|s| s.note == i && s.partial < shown) {
+            model[s.partial] = s.terms.iter().map(|&(j, c)| c * x[j]).sum::<f64>() as f32;
+        }
+        eprintln!("{name} {} {:.0} measured | {}", DYNAMICS[n.0], n.1, row(&n.2.partials[..shown]));
+        eprintln!("{name} {} {:.0} fitted   | {}", DYNAMICS[n.0], n.1, model.iter().map(|v| if v.is_finite() { format!("{v:.0}") } else { "·".into() }).collect::<Vec<_>>().join(" "));
+    }
+}
+
 /// The model's voicing for a recorded instrument, and the velocities its pp, mf and ff
 /// stand for (the trumpet's "ff" on these recordings is hardly louder than its mf).
 fn voicing_for(name: &str) -> (&'static Voicing, [f32; 3]) {

@@ -274,3 +274,16 @@ test("Harmony window: a clip without chord units – “Group chords” makes it
   await app.waitFor(() => JSON.stringify(T.$$(".hc-chips .hc-chip:not(.cand) b").map((b) => b.textContent)) === JSON.stringify(["C", "F", "G"]), { what: "Folge C F G live" });
   assert.deepEqual(app.errors, []);
 });
+
+test("Harmony window: Ctrl+Z right after adding a chord – the progression follows the undo", async () => {
+  await freshProject();
+  await addSuggestion();
+  await addSuggestion();
+  await until(async () => (await chips()).filter((x) => x.chord > 0).length === 3 || null, "drei Akkorde");
+  await app.eval(async () => T.st.act(T.backend.undo()));
+  await until(async () => {
+    const c = await chips();
+    return c.length === 2 && c.every((x) => x.chord > 0) && c.some((x) => x.cur) ? c : null;
+  }, "Folge ohne den zurückgenommenen Akkord", 6000);
+  assert.deepEqual(app.errors, []);
+});

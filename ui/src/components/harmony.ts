@@ -420,6 +420,8 @@ export function harmonyPanel(): { el: HTMLElement; update(): void } {
 
   /** Chord number the progression picks as current once the new chords show up in it. */
   let pendingChord: number | null = null;
+  /** Until then it waits for that chord (an undo can take it away again). */
+  let pendingUntil = 0;
 
   /**
    * Writes chords into the track at once (one undo step): with a bound clip after the current
@@ -455,6 +457,7 @@ export function harmonyPanel(): { el: HTMLElement; update(): void } {
       const r = await backend.harmonyPlace(currentKey(), chords, bpc, start, trackId, before, st.insertMode);
       snapshot.value = r.snapshot;
       pendingChord = r.written.chordIds.at(-1) ?? null;
+      pendingUntil = performance.now() + 2000;
       const fresh = !live;
       // at once, before the timeline's harmony catches up: the new chords in the progression
       const placed: SketchItem[] = infos.map((x, i) => ({
@@ -1115,6 +1118,7 @@ export function harmonyPanel(): { el: HTMLElement; update(): void } {
   // Bound clip: the progression is its chord units – whatever changes in the track shows up here
   let boundKey = "";
   let boundSig = "";
+  let pendingTimer = 0;
   const syncBound = () => {
     const b = boundClip();
     const line = harmonyLine.peek();
@@ -1133,7 +1137,17 @@ export function harmonyPanel(): { el: HTMLElement; update(): void } {
       .filter((g) => g.trackId === b.trackId && g.clipId === b.clipId && g.info)
       .map((g) => ({ ...g.info!, fixed: true, startBeats: g.startBeats, lengthBeats: g.lengthBeats, chordId: g.chordId }));
     // chords just written: keep showing them until the harmony line has them too
-    if (pendingChord != null && !items.some((x) => x.chordId === pendingChord)) return;
+    if (pendingChord != null && !items.some((x) => x.chordId === pendingChord)) {
+      const wait = pendingUntil - performance.now();
+      if (wait > 0) {
+        // look again once the wait is over (an undo may have taken the chord away)
+        clearTimeout(pendingTimer);
+        pendingTimer = window.setTimeout(syncBound, wait + 20);
+        return;
+      }
+      pendingChord = null;
+      awaiting = null;
+    }
     if (awaiting && awaiting.clipId === b.clipId) awaiting = null;
     // a chord selected in the timeline becomes the current one
     const clip = findClip(project(), b)?.clip;

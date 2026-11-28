@@ -1080,6 +1080,28 @@ recording.
   throttled, after every change; the timeline draws it at the bottom of the
   ruler, and the Harmony panel picks up the chords at the playback position
   from it.
+* **Chords as units** (`Note::chord`): notes of a clip with the same number form one chord.
+  `write_mode` gives every written chord the next free number of its clip (`Written.chord_ids`)
+  and appends to a clip of the target track that ends right at the position (the clip grows) instead
+  of starting a new one. `chord_groups` names every unit (`identify` over its pitch classes, bass =
+  lowest note) – it travels with the harmony line (`HarmonyLine.groups`), so the timeline draws a frame
+  with the chord's name around each unit and the Harmony window reads them without a call of its own.
+  `replace_chord` sets a unit anew in four parts at the same place, length and number (`harmony_replace_chord`,
+  agent tool `replace_chord`); `harmony_place` is `harmony_write` that also says where the chords went.
+  * **Timeline:** a click on a note of a unit selects the whole unit, a second click on the fully
+    selected unit just that note; dragging moves what is selected, the right edge of a selected unit
+    changes every length by the same amount. Notes moved in time away from the rest of their unit
+    leave it (`leaveChords`); moving the whole unit or a voice up and down keeps it. The menu of
+    selected notes: "Group as chord" / "Ungroup chord".
+  * **Harmony window, live:** with a clip of units selected (`boundClip`) the progression is that clip's
+    units in time order. A click on a chip picks the current chord (selects it in the timeline, moves the
+    cursor there), suggestions continue from it, "+" / double-click place the next chord after it
+    (`place` → `harmony_place`; Insert makes room, Overwrite replaces what follows), "↻ instead of …"
+    swaps it (`replaceCurrent`), "Remove chord" deletes it – each one undo step. Without a bound clip the
+    first chord added (with the starting tonic) starts a clip in the target track and selects it. The
+    progression updates optimistically and waits (`pendingChord`, `awaiting`) until the harmony line has
+    the new units, so quick clicks don't act on an old state. "Group chords" turns the simultaneous notes
+    of a selected clip without units into units.
 * **Inserting** (`harmony::write_mode` with `insert`): a batch of
   "make room" (all clips from that point onward move, note clips spanning the
   point get longer, notes after it move along, notes spanning the point end

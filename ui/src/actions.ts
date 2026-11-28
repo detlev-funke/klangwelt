@@ -124,6 +124,31 @@ export function tuneSelectedHits(delta: number | null): boolean {
   return true;
 }
 
+/** The selected notes become one chord unit (a new chord number in the clip) – one undo step. */
+export function groupSelectedAsChord(): boolean {
+  const s = selectedNotesClip();
+  if (!s) return false;
+  const id = Math.max(0, ...s.notes.map((n) => n.chord ?? 0)) + 1;
+  const notes = s.notes.map((n) => (s.keys.has(noteKey(n)) ? { ...n, chord: id } : n));
+  void run({ type: "batch", label: t("Group as chord"), commands: [{ type: "setClipNotes", trackId: s.trackId, clipId: s.clipId, notes }] });
+  return true;
+}
+
+/** The chords of the selected notes become single notes again – one undo step. */
+export function ungroupSelectedChords(): boolean {
+  const s = selectedNotesClip();
+  if (!s) return false;
+  const ids = new Set(s.notes.filter((n) => s.keys.has(noteKey(n)) && n.chord).map((n) => n.chord));
+  if (!ids.size) return false;
+  const notes = s.notes.map((n) => {
+    if (!n.chord || !ids.has(n.chord)) return n;
+    const { chord: _chord, ...rest } = n;
+    return rest;
+  });
+  void run({ type: "batch", label: t("Ungroup chord"), commands: [{ type: "setClipNotes", trackId: s.trackId, clipId: s.clipId, notes }] });
+  return true;
+}
+
 /** Drum track: how the keys play – the drum kit (each drum key its drum) or by pitch. One undo step. */
 export async function setDrumKeysMode(trackId: number, pitched: boolean): Promise<boolean> {
   const inst = project()?.tracks.find((x) => x.id === trackId)?.instrument;

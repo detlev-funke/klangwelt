@@ -141,7 +141,7 @@ const panelTopics: Record<string, HelpTopic> = {
     title: t("Harmony (circle of fifths)"),
     text: [
       t("Helps you write chord progressions. The circle shows major on the outside, minor in the middle, diminished on the inside; the best continuations carry rank numbers and arrows in the colors of their mood."),
-      t("The progression follows the playback position. Clicking a chord plays the transition, double-clicking adds it; \"Write to track\" puts the new chords in – **Insert** makes room, **Replace** overwrites."),
+      t("Live with the track: clicking a suggestion plays the transition, double-clicking puts it straight into the track as a chord you can move as a whole – **Insert** makes room, **Overwrite** replaces what follows. With a chord clip selected, the progression is that clip: click a chord to pick it, the next one goes after it, \"↻ instead of …\" swaps it."),
     ],
   },
   agent: {
@@ -283,12 +283,12 @@ const ENTRIES: Entry[] = [
   { sel: "canvas.lib-roll", topic: { title: t("Score notes"), text: [t("All voices of the selected score.")], keys: [[t("Mouse wheel"), t("scroll")], [t("Ctrl + mouse wheel"), t("zoom")], [t("middle mouse button"), t("drag")]] } },
 
   // ------------------------------------------------ Harmony
-  { sel: "kw-panel[tab=harmonie] .hc-mode", topic: { title: t("Insert or replace"), text: [t("**Insert** makes room: everything from that point on moves later in all tracks by the length of the new chords. **Replace** overwrites what follows in the target track.")] } },
+  { sel: "kw-panel[tab=harmonie] .hc-mode", topic: { title: t("Insert or overwrite"), text: [t("**Insert** makes room: everything from that point on moves later in all tracks by the length of the new chords. **Overwrite** replaces what follows in the target track.")] } },
   { sel: "kw-panel[tab=harmonie] .hc-follow", topic: { title: t("Follow"), text: [t("During playback and when you set the cursor, the progression picks up the chords at that point – your own new chords stay after them.")] } },
-  { sel: "kw-panel[tab=harmonie] .hc-chip", topic: { title: t("Progression"), text: [t("The chords so far. A click plays one; \"Write to track\" writes the latest new chords into the target track.")] } },
-  { sel: "kw-panel[tab=harmonie] .hc-pick", topic: { title: t("Continuation"), text: [t("A suggestion with scale degree, function and reasoning. Click plays the transition, double-click adds it to the progression. The dot in front shows the mood.")] } },
+  { sel: "kw-panel[tab=harmonie] .hc-chip", topic: { title: t("Progression"), text: [t("The chords so far – with a chord clip selected, exactly its chords. A click picks one: it sounds, is selected in the track and the next chord goes after it. Moving chords in the track reorders them here.")] } },
+  { sel: "kw-panel[tab=harmonie] .hc-pick", topic: { title: t("Continuation"), text: [t("A suggestion with scale degree, function and reasoning. Click plays the transition, double-click (or \"+\") puts it into the track after the current chord. The dot in front shows the mood.")] } },
   { sel: "kw-panel[tab=harmonie] .hc-legend", topic: { title: t("Moods"), text: [t("resolving (green), tense (orange), surprising (pink), bright and dark – hover over a mood to highlight only its transitions.")] } },
-  { sel: "kw-panel[tab=harmonie] .hc-circle", topic: { title: t("Circle of fifths"), text: [t("Major outside, minor in the middle, diminished inside; the key's chords are colored. The best continuations show a rank and an arrow.")], keys: [[t("Click"), t("preview transition")], [t("Double-click"), t("add to progression")]] } },
+  { sel: "kw-panel[tab=harmonie] .hc-circle", topic: { title: t("Circle of fifths"), text: [t("Major outside, minor in the middle, diminished inside; the key's chords are colored. The best continuations show a rank and an arrow.")], keys: [[t("Click"), t("preview transition")], [t("Double-click"), t("into the track")]] } },
 
   // ------------------------------------------------ Context menu
   {

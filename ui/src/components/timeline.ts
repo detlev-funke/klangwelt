@@ -14,7 +14,7 @@ import { backend } from "../bridge.js";
 import {
   addTrack, analyzeSelected, convertAudio, deleteRange, deleteSelectedNotes, detectTempo, loadDemo, quantizeSelectedNotes, resetRowHeight, scaleSelectedNoteLengths, setSelectedNoteLengths,
   seekBeats, smoothClipNotes, smoothSelectedNotes, startRowResize, toggleRecord, transposeSelectedNotes, convertToVoices,
-  setDrumKeysMode, tuneSelectedHits,
+  setDrumKeysMode, tuneSelectedHits, groupSelectedAsChord, ungroupSelectedChords,
 } from "../actions.js";
 import { smoothLabel, smoothTitle } from "../smoothing.js";
 import { type MenuEntry, openContextMenu } from "../ctxmenu.js";
@@ -75,6 +75,28 @@ function tunedZoneStart(g: { view: PitchView }, pitch: number): string | undefin
 function rgba(hex: string, a: number): string {
   const n = parseInt(hex.slice(1), 16);
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
+}
+
+/**
+ * Notes moved in time out of a chord they share with notes that stayed leave it (their
+ * chord number goes); moving a whole chord, or a voice up or down, keeps it together.
+ */
+function leaveChords(orig: Note[], draft: Note[], active: number[]): Note[] {
+  const moved = new Set(active);
+  const counts = new Map<number, { all: number; moved: number }>();
+  orig.forEach((n, i) => {
+    if (!n.chord) return;
+    const c = counts.get(n.chord) ?? { all: 0, moved: 0 };
+    c.all++;
+    if (moved.has(i)) c.moved++;
+    counts.set(n.chord, c);
+  });
+  return draft.map((n, i) => {
+    const c = orig[i]!.chord ? counts.get(orig[i]!.chord!) : undefined;
+    if (!c || !moved.has(i) || c.moved === c.all || Math.abs(n.startBeats - orig[i]!.startBeats) < 1e-9) return n;
+    const { chord: _chord, ...rest } = n;
+    return rest;
+  });
 }
 
 /** Touch: a finger held this long without moving opens the context menu (in the ruler: marks a range). */
@@ -151,6 +173,8 @@ type Drag =
       laneH: number;
       /** Moving: the pointer is outside the track's visible lanes – releasing deletes the notes. */
       out?: boolean;
+      /** A chord that was selected as a whole: a click without moving selects just this note. */
+      drill?: string;
     }
   | {
       /** Expression track: drag/paint values, with Shift a line (crescendo). */
@@ -830,18 +854,27 @@ class KwTimeline extends HTMLElement {
       kind: "notes" as const, trackId: hit.track.id, clipId: clip.id, startX: e.offsetX, startY: e.offsetY, curX: e.offsetX, curY: e.offsetY,
       moved: false, laneH: geoFor(hit.track).laneH,
     };
-    // Click selects the note, Shift/Ctrl+click adds it to or removes it from the selection;
-    // dragging moves all selected notes, at the right edge it changes the length.
+    // Click selects the note – a note of a chord selects the whole chord (a second click just
+    // the note), Shift/Ctrl+click adds it to or removes it from the selection; dragging moves all
+    // selected notes, at the right edge it changes the length (of the whole chord when it is selected).
     const key = noteKey(notes[hit.note]!);
+    const chordId = notes[hit.note]!.chord ?? 0;
+    const unit = chordId ? notes.filter((n) => n.chord === chordId).map(noteKey) : [key];
+    const wholeBefore = chordId > 0 && selKeys.size === unit.length && unit.every((k) => selKeys.has(k));
     if (e.shiftKey || e.ctrlKey || e.metaKey) {
-      selKeys.has(key) ? selKeys.delete(key) : selKeys.add(key);
+      const all = unit.every((k) => selKeys.has(k));
+      for (const k of unit) all ? selKeys.delete(k) : selKeys.add(k);
     } else if (!selKeys.has(key)) {
       selKeys.clear();
-      selKeys.add(key);
+      for (const k of unit) selKeys.add(k);
     }
     noteSel.value = { trackId: hit.track.id, clipId: clip.id, keys: [...selKeys] };
-    const active = hit.edge ? [hit.note] : notes.map((n, i) => (selKeys.has(noteKey(n)) ? i : -1)).filter((i) => i >= 0);
-    this.#drag = { ...base, mode: hit.edge ? "resize" : "move", orig: notes, active, grabbed: hit.note, draft: notes, created: false, lastPitch: hit.pitch };
+    const unitSelected = chordId > 0 && unit.every((k) => selKeys.has(k));
+    const active = hit.edge
+      ? (unitSelected ? notes.map((n, i) => (n.chord === chordId ? i : -1)).filter((i) => i >= 0) : [hit.note])
+      : notes.map((n, i) => (selKeys.has(noteKey(n)) ? i : -1)).filter((i) => i >= 0);
+    const drill = wholeBefore && !(e.shiftKey || e.ctrlKey || e.metaKey) ? key : undefined;
+    this.#drag = { ...base, mode: hit.edge ? "resize" : "move", orig: notes, active, grabbed: hit.note, draft: notes, created: false, lastPitch: hit.pitch, drill };
     void backend.previewNote(hit.track.id, notes[hit.note]!.pitch).catch(() => {});
   }
 
@@ -1082,7 +1115,10 @@ class KwTimeline extends HTMLElement {
       const clipStart = snapshot.peek()?.project.tracks.find((t) => t.id === d.trackId)?.clips.find((c) => c.id === d.clipId)?.startBeats ?? 0;
       const end = d.created ? snapTo(this.#xToBeat(e.offsetX) - clipStart, grid) : snapTo(n.startBeats + n.lengthBeats + dBeatsRaw, grid);
       const len = Math.max(grid || 0.0625, end - n.startBeats);
-      d.draft = d.orig.map((x, i) => (i === d.grabbed ? { ...x, lengthBeats: len } : x));
+      // a chord: every note longer or shorter by the same amount
+      const by = len - n.lengthBeats;
+      const resized = new Set(d.active);
+      d.draft = d.orig.map((x, i) => (i === d.grabbed ? { ...x, lengthBeats: len } : resized.has(i) ? { ...x, lengthBeats: Math.max(grid || 0.0625, x.lengthBeats + by) } : x));
       this.#canvas.style.cursor = "ew-resize";
     }
     this.#invalidate();
@@ -1118,7 +1154,10 @@ class KwTimeline extends HTMLElement {
     }
     if (d?.kind === "notes" && d.mode === "move" && d.moved && d.out) {
       this.#deleteDraggedOut(d.trackId, d.clipId, d.orig, d.active);
+    } else if (d?.kind === "notes" && !d.moved && !d.created && d.drill) {
+      noteSel.value = { trackId: d.trackId, clipId: d.clipId, keys: [d.drill] };
     } else if (d?.kind === "notes" && (d.moved || d.created)) {
+      if (d.mode === "move") d.draft = leaveChords(d.orig, d.draft, d.active);
       this.#commitNotes(d.trackId, d.clipId, d.draft, d.active.map((i) => d.draft[i]!));
       if (d.mode === "resize") lastNoteLength = d.draft[d.grabbed]!.lengthBeats;
     }
@@ -1297,9 +1336,28 @@ class KwTimeline extends HTMLElement {
           action: () => void transposeSelectedNotes(Number(d)),
         })),
       }]),
-      ...(drums ? [this.#keysModeRow(track)] : []),
+      ...(drums ? [this.#keysModeRow(track)] : this.#chordRows(track)),
       { label: t("Delete"), hint: t("Del"), act: "noten-loeschen", action: () => void deleteSelectedNotes() },
     ];
+  }
+
+  /** Selected notes as one chord (moved and named together), or the chords dissolved again. */
+  #chordRows(track: Track): MenuEntry[] {
+    const sel = noteSel.peek();
+    const clip = sel ? track.clips.find((c) => c.id === sel.clipId) : undefined;
+    if (!sel || clip?.source.type !== "notes") return [];
+    const keys = new Set(sel.keys);
+    const chosen = clip.source.notes.filter((n) => keys.has(noteKey(n)));
+    const ids = new Set(chosen.map((n) => n.chord ?? 0));
+    const one = ids.size === 1 && !ids.has(0) && clip.source.notes.filter((n) => n.chord === chosen[0]!.chord).length === chosen.length;
+    const out: MenuEntry[] = [];
+    if (chosen.length >= 2 && !one) {
+      out.push({ label: t("Group as chord"), act: "akkord-gruppieren", title: t("The selected notes become one chord: a click selects all of them, they move together and the chord shows its name"), action: () => void groupSelectedAsChord() });
+    }
+    if ([...ids].some((id) => id > 0)) {
+      out.push({ label: t("Ungroup chord"), act: "akkord-aufloesen", title: t("The notes become single notes again"), action: () => void ungroupSelectedChords() });
+    }
+    return out;
   }
 
   /** Drum kit: tune the selected hits – the drums stay (instead of transposing to other drums). */
@@ -2247,11 +2305,56 @@ class KwTimeline extends HTMLElement {
           ctx.fillText(label, inside ? nx + 3 : nx + nw + 3, ny + nh / 2 + 1);
         }
       });
+      this.#drawChordFrames(ctx, track, c, x0, rowY, g, selKeys);
     } else {
       this.#drawAudioPitch(ctx, p, track, c, x0, rowY, g, w);
       this.#drawNoteButton(ctx, track, c, wx0, wx1, rowY + 2, NOTES_TOP - 3, w);
     }
     ctx.restore();
+  }
+
+  /** Chord units of a note clip: a frame around their notes and the chord's name above it. */
+  #drawChordFrames(ctx: CanvasRenderingContext2D, track: Track, c: Clip, x0: number, rowY: number, g: NoteGeo, selKeys: Set<string>): void {
+    const notes = this.#clipNotes(c);
+    const units = new Map<number, Note[]>();
+    for (const n of notes) if (n.chord) units.set(n.chord, [...(units.get(n.chord) ?? []), n]);
+    if (!units.size) return;
+    const names = new Map((harmonyLine.peek()?.groups ?? []).filter((u) => u.trackId === track.id && u.clipId === c.id).map((u) => [u.chordId, u.info?.name ?? ""]));
+    const d = this.#drag;
+    const doomed = d?.kind === "notes" && d.clipId === c.id && !!d.out;
+    const lanesTop = rowY + NOTES_TOP;
+    for (const [id, unit] of units) {
+      const shown = unit.filter((n) => inView(g.view, n.pitch));
+      if (!shown.length) continue;
+      const left = x0 + Math.min(...unit.map((n) => n.startBeats)) * this.#ppb();
+      const right = x0 + Math.max(...unit.map((n) => n.startBeats + n.lengthBeats)) * this.#ppb();
+      const ys = shown.map((n) => rowY + laneY(g, n.pitch));
+      const top = Math.min(...ys) - 2;
+      const bottom = Math.max(...ys) + g.laneH + 1;
+      const selected = unit.every((n) => selKeys.has(noteKey(n)));
+      ctx.save();
+      ctx.strokeStyle = doomed && selected ? "rgba(255, 93, 108, 0.9)" : selected ? "rgba(255, 255, 255, 0.9)" : rgba(track.color, 0.75);
+      ctx.lineWidth = selected ? 1.4 : 1;
+      ctx.setLineDash(selected ? [] : [4, 3]);
+      ctx.beginPath();
+      ctx.roundRect(left - 1.5, top, right - left + 2, bottom - top, 3);
+      ctx.stroke();
+      ctx.restore();
+      const name = names.get(id);
+      if (!name) continue;
+      const label = chordName(name);
+      ctx.font = "600 10.5px 'Segoe UI', system-ui, sans-serif";
+      ctx.textBaseline = "middle";
+      const tw = ctx.measureText(label).width;
+      // above the frame, inside it where the lanes end
+      const ly = top - 8 >= lanesTop + 1 ? top - 8 : top + 8;
+      ctx.fillStyle = "rgba(13, 15, 20, 0.82)";
+      ctx.beginPath();
+      ctx.roundRect(left - 1, ly - 7, tw + 8, 14, 4);
+      ctx.fill();
+      ctx.fillStyle = selected ? "#ffffff" : rgba(track.color, 1);
+      ctx.fillText(label, left + 3, ly + 0.5);
+    }
   }
 
   /** Hint box within a clip. */

@@ -113,6 +113,8 @@ pub const COMMANDS: &[&str] = &[
     "harmony_chords",
     "harmony_preview",
     "harmony_write",
+    "harmony_place",
+    "harmony_replace_chord",
     "harmony_timeline",
     "fugue_subject",
     "fugue_transform",
@@ -553,6 +555,20 @@ pub fn call(st: &AppState, cmd: &str, args: &Value) -> CmdResult<String> {
             let insert = mode.as_deref() == Some("einfuegen");
             let label = if insert { trn!(n, "Insert {n} chord", "Insert {n} chords") } else { trn!(n, "Write {n} chord", "Write {n} chords") };
             json(harmony::write_mode(st, track_id.map(Id), start_beats, &chords, &key, beats_per_chord, before, &label, insert)?.0)
+        }
+        // like harmony_write, and says where the chords went (track, clip, chord numbers)
+        "harmony_place" => {
+            let (key, chords, beats_per_chord, start_beats, track_id, before, mode) = args!(a;
+                key: Key, chords: Vec<Chord>, beats_per_chord: f64, start_beats: f64, track_id: Option<u64>, before: Option<Chord>, mode: Option<String>);
+            let n = chords.len();
+            let insert = mode.as_deref() == Some("einfuegen");
+            let label = if insert { trn!(n, "Insert {n} chord", "Insert {n} chords") } else { trn!(n, "Write {n} chord", "Write {n} chords") };
+            let (snapshot, written) = harmony::write_mode(st, track_id.map(Id), start_beats, &chords, &key, beats_per_chord, before, &label, insert)?;
+            json(serde_json::json!({ "snapshot": snapshot, "written": written }))
+        }
+        "harmony_replace_chord" => {
+            let (key, track_id, clip_id, chord_id, chord, before) = args!(a; key: Key, track_id: u64, clip_id: u64, chord_id: u32, chord: Chord, before: Option<Chord>);
+            json(harmony::replace_chord(st, Id(track_id), Id(clip_id), chord_id, &chord, &key, before)?)
         }
         "harmony_timeline" => {
             let (key,) = args!(a; key: Option<Key>);

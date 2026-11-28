@@ -9,7 +9,7 @@ import type {
   FuguePlan, HarmonyView, InstrumentKind, InstrumentSpec, SubjectView, TransformSpec, VNote,
   AddResult, ConvertResult, ConvertTarget, ImportResult, QuantizeResult, SmoothResult, SmoothStrength, VoicesAnalysis, LiveVoicesView, KeySpec, LibEntry, LibHit, LibraryInfo, ListenResult, OwnScore, PlacedChord, PlayInfo, PreviewPattern, ProjectFile, RecordResult, LiveCursor, LiveView, HarmonyLine, SongPlan, SongWritten, ClipGrid, RhythmGrid, RhythmInfo, RhythmWritten, SavedSound, ScoreView, Snapshot, SoundReport, SoundSaveResult, SuggestResult, TreeLevel, WaveView,
 } from "./types.js";
-import type { AudioDevices, AudioKind, HistoryView, MergeChoices, MergeView } from "./types.js";
+import type { AudioDevices, AudioKind, HistoryView, MergeChoices, MergeView, WrittenChords } from "./types.js";
 import { createMock } from "./mock.js";
 import { createWebLink } from "./web/host.js";
 import { setWebUiScale, webUiScale, webUiScaleMax, webUiScaleWorks } from "./web/viewport.js";
@@ -210,6 +210,10 @@ export interface Backend {
   harmonyWrite(key: KeySpec, chords: Chord[], beatsPerChord: number, startBeats: number, trackId: number | null, before: Chord | null, mode?: "einfuegen" | "ersetzen"): Promise<Snapshot>;
   /** Chord progression of the whole piece with mood and breaks (harmony track of the timeline). */
   harmonyTimeline(key: KeySpec | null): Promise<HarmonyLine>;
+  /** Like harmonyWrite, and says where the chords went. */
+  harmonyPlace(key: KeySpec, chords: Chord[], beatsPerChord: number, startBeats: number, trackId: number | null, before: Chord | null, mode?: "einfuegen" | "ersetzen"): Promise<{ snapshot: Snapshot; written: WrittenChords }>;
+  /** Replaces a chord unit of a note clip in place (one undo step). */
+  harmonyReplaceChord(key: KeySpec, trackId: number, clipId: number, chordId: number, chord: Chord, before: Chord | null): Promise<Snapshot>;
   harmonyPlayExample(doc: number, start: number, end: number): Promise<number>;
   onLibraryChanged(cb: (i: LibraryInfo) => void): void;
   /** Browser: a request to the score library server waits for its request limit (seconds). */
@@ -386,6 +390,9 @@ function coreBackend(link: CoreLink, platform: "desktop" | "web"): Backend {
     harmonyWrite: (key, chords, beatsPerChord, startBeats, trackId, before, mode = "ersetzen") =>
       call("harmony_write", { key, chords, beatsPerChord, startBeats, trackId, before, mode }),
     harmonyTimeline: (key) => call("harmony_timeline", { key }),
+    harmonyPlace: (key, chords, beatsPerChord, startBeats, trackId, before, mode = "ersetzen") =>
+      call("harmony_place", { key, chords, beatsPerChord, startBeats, trackId, before, mode }),
+    harmonyReplaceChord: (key, trackId, clipId, chordId, chord, before) => call("harmony_replace_chord", { key, trackId, clipId, chordId, chord, before }),
     harmonyPlayExample: (doc, start, end) => call("harmony_play_example", { doc, start, end }),
     onLibraryChanged: (cb) => {
       listen<LibraryInfo>("library-changed", (p) => cb(p));

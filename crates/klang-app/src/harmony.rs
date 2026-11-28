@@ -201,6 +201,13 @@ pub struct Written {
     pub length_beats: f64,
     /// Voices set for each chord (MIDI, bass first).
     pub voicings: Vec<Vec<u8>>,
+    /// Chord numbers of the written chords in the clip (`Note::chord`), in order.
+    pub chord_ids: Vec<u32>,
+}
+
+/// Next free chord number in a list of notes.
+fn next_chord_id(notes: &[Note]) -> u32 {
+    notes.iter().map(|n| n.chord).max().unwrap_or(0) + 1
 }
 
 /// Notes from `rel` (beats in the clip) shifted back by `by`; notes across that point end there.
@@ -271,11 +278,14 @@ pub fn write_mode(
                     if c.start_beats >= start - 1e-9 {
                         commands.push(Command::SetClip { track_id: t.id, clip_id: c.id, patch: ClipPatch { start_beats: Some(c.start_beats + len), ..Default::default() } });
                     } else if let ClipSource::Notes { notes, .. } = &c.source {
-                        if c.start_beats + length > start + 1e-9 {
+                        let spans = c.start_beats + length > start + 1e-9;
+                        // a clip of the target track that ends right there takes the chords too (it grows)
+                        let ends_here = Some(t.id) == target && (c.start_beats + length - start).abs() < 1e-6;
+                        if spans || ends_here {
                             let moved = shifted_notes(notes, start - c.start_beats, len);
                             if Some(t.id) == target && spanning.is_none() {
                                 spanning = Some((c.id, moved, length + len));
-                            } else {
+                            } else if spans {
                                 commands.push(Command::SetClipNotes { track_id: t.id, clip_id: c.id, notes: moved, length_beats: Some(length + len) });
                             }
                         }
@@ -283,7 +293,8 @@ pub fn write_mode(
                 }
             }
         }
-        let notes_at = |offset: f64| -> Vec<Note> {
+        // every chord becomes a unit of its own: chord numbers from `first` on
+        let notes_at = |offset: f64, first: u32| -> Vec<Note> {
             voicings
                 .iter()
                 .enumerate()
@@ -293,34 +304,42 @@ pub fn write_mode(
                         start_beats: offset + i as f64 * bpc,
                         length_beats: bpc * 0.98,
                         velocity: if j == 0 { 88 } else { 76 },
+                        chord: first + i as u32,
                         ..Default::default()
                     })
                 })
                 .collect()
         };
+        let ids = |first: u32| -> Vec<u32> { (0..voicings.len() as u32).map(|i| first + i).collect() };
         match target {
             // Insert into a clip that extends across the position: chords into the gap
             Some(tid) if spanning.is_some() => {
                 let (cid, mut notes, new_len) = spanning.take().expect("geprüft");
                 let t = p.track(tid).expect("geprüft");
                 let rel = start - t.clips.iter().find(|c| c.id == cid).map(|c| c.start_beats).unwrap_or(start);
-                notes.extend(notes_at(rel));
+                let first = next_chord_id(&notes);
+                notes.extend(notes_at(rel, first));
                 notes.sort_by(|a, b| a.start_beats.total_cmp(&b.start_beats).then(a.pitch.cmp(&b.pitch)));
-                let w = Written { track_id: tid, clip_id: cid, start_beats: start, length_beats: len, voicings: voicings.clone() };
+                let w = Written { track_id: tid, clip_id: cid, start_beats: start, length_beats: len, voicings: voicings.clone(), chord_ids: ids(first) };
                 (Command::SetClipNotes { track_id: tid, clip_id: cid, notes, length_beats: Some(new_len) }, w)
             }
             // Insert without a clip at the position: its own clip in the gap
             Some(tid) if insert => {
-                let clip = Clip { id: p.alloc_id(), name: chord_track_name(), start_beats: start, source: ClipSource::Notes { length_beats: len, notes: notes_at(0.0) } };
-                let w = Written { track_id: tid, clip_id: clip.id, start_beats: start, length_beats: len, voicings: voicings.clone() };
+                let clip = Clip { id: p.alloc_id(), name: chord_track_name(), start_beats: start, source: ClipSource::Notes { length_beats: len, notes: notes_at(0.0, 1) } };
+                let w = Written { track_id: tid, clip_id: clip.id, start_beats: start, length_beats: len, voicings: voicings.clone(), chord_ids: ids(1) };
                 (Command::AddClip { track_id: tid, clip }, w)
             }
             Some(tid) => {
                 let t = p.track(tid).expect("geprüft");
-                let host = t.clips.iter().find(|c| match &c.source {
-                    ClipSource::Notes { length_beats, .. } => c.start_beats <= start + 1e-9 && start < c.start_beats + length_beats - 1e-9,
-                    _ => false,
-                });
+                // the note clip at the position – or one that ends right there (it grows by the chords)
+                let at = |end_ok: bool| {
+                    t.clips.iter().find(move |c| match &c.source {
+                        ClipSource::Notes { length_beats, .. } if end_ok => (c.start_beats + length_beats - start).abs() < 1e-6,
+                        ClipSource::Notes { length_beats, .. } => c.start_beats <= start + 1e-9 && start < c.start_beats + length_beats - 1e-9,
+                        _ => false,
+                    })
+                };
+                let host = at(false).or_else(|| at(true));
                 match host {
                     Some(c) => {
                         let ClipSource::Notes { length_beats, notes } = &c.source else { unreachable!() };
@@ -330,15 +349,16 @@ pub fn write_mode(
                             .filter(|n| !(n.start_beats < rel + len - 1e-9 && n.start_beats + n.length_beats > rel + 1e-9))
                             .cloned()
                             .collect();
-                        kept.extend(notes_at(rel));
+                        let first = next_chord_id(notes);
+                        kept.extend(notes_at(rel, first));
                         kept.sort_by(|a, b| a.start_beats.total_cmp(&b.start_beats).then(a.pitch.cmp(&b.pitch)));
                         let new_len = length_beats.max(rel + len);
-                        let w = Written { track_id: tid, clip_id: c.id, start_beats: start, length_beats: len, voicings: voicings.clone() };
+                        let w = Written { track_id: tid, clip_id: c.id, start_beats: start, length_beats: len, voicings: voicings.clone(), chord_ids: ids(first) };
                         (Command::SetClipNotes { track_id: tid, clip_id: c.id, notes: kept, length_beats: Some(new_len) }, w)
                     }
                     None => {
-                        let clip = Clip { id: p.alloc_id(), name: chord_track_name(), start_beats: start, source: ClipSource::Notes { length_beats: len, notes: notes_at(0.0) } };
-                        let w = Written { track_id: tid, clip_id: clip.id, start_beats: start, length_beats: len, voicings: voicings.clone() };
+                        let clip = Clip { id: p.alloc_id(), name: chord_track_name(), start_beats: start, source: ClipSource::Notes { length_beats: len, notes: notes_at(0.0, 1) } };
+                        let w = Written { track_id: tid, clip_id: clip.id, start_beats: start, length_beats: len, voicings: voicings.clone(), chord_ids: ids(1) };
                         (Command::AddClip { track_id: tid, clip }, w)
                     }
                 }
@@ -348,8 +368,8 @@ pub fn write_mode(
                 let mut track = Track::new(id, chord_track_name(), TrackKind::Instrument);
                 track.instrument = Some(sound::default_instrument(InstrumentKind::Pluck));
                 track.gain_db = -4.0;
-                let clip = Clip { id: p.alloc_id(), name: chord_track_name(), start_beats: start, source: ClipSource::Notes { length_beats: len, notes: notes_at(0.0) } };
-                let w = Written { track_id: id, clip_id: clip.id, start_beats: start, length_beats: len, voicings: voicings.clone() };
+                let clip = Clip { id: p.alloc_id(), name: chord_track_name(), start_beats: start, source: ClipSource::Notes { length_beats: len, notes: notes_at(0.0, 1) } };
+                let w = Written { track_id: id, clip_id: clip.id, start_beats: start, length_beats: len, voicings: voicings.clone(), chord_ids: ids(1) };
                 track.clips.push(clip);
                 (Command::AddTrack { track, index: None }, w)
             }
@@ -358,6 +378,91 @@ pub fn write_mode(
     commands.push(cmd);
     let snap = st.execute(Command::Batch { label: label.to_string(), commands }, false)?;
     Ok((snap, written))
+}
+
+/// Replaces chord `chord_id` of a note clip with `chord` (set anew in four parts, `before` =
+/// the chord before it for the connection) – same place, length and number, one undo step.
+pub fn replace_chord(st: &AppState, track_id: Id, clip_id: Id, chord_id: u32, chord: &Chord, key: &Key, before: Option<Chord>) -> CmdResult<Snapshot> {
+    let cmd = {
+        let s = lock(&st.session)?;
+        let t = s.project.track(track_id).ok_or_else(|| tr!("Track {id} not found", id = track_id))?;
+        if !melodic(t) {
+            return Err(tr!("\"{name}\" is not a pitched instrument track – chords can't go on drums", name = t.name));
+        }
+        let c = t.clips.iter().find(|c| c.id == clip_id).ok_or_else(|| tr!("Clip {id} not found", id = clip_id))?;
+        let ClipSource::Notes { notes, .. } = &c.source else { return Err(tr!("\"{name}\" is not a note clip", name = c.name)) };
+        let group: Vec<&Note> = notes.iter().filter(|n| chord_id > 0 && n.chord == chord_id).collect();
+        if group.is_empty() {
+            return Err(tr!("Chord {id} not found in the clip", id = chord_id));
+        }
+        let start = group.iter().map(|n| n.start_beats).fold(f64::INFINITY, f64::min);
+        let length = group.iter().map(|n| n.length_beats).fold(0.0, f64::max);
+        let lowest = group.iter().min_by_key(|n| n.pitch).expect("not empty");
+        let bass_vel = lowest.velocity;
+        let upper_vel = group.iter().filter(|n| n.pitch != lowest.pitch).map(|n| n.velocity).max().unwrap_or(bass_vel);
+        let shift = shift_of(t);
+        let voicing = voiced(std::slice::from_ref(chord), key, before).into_iter().next().unwrap_or_default();
+        let mut kept: Vec<Note> = notes.iter().filter(|n| n.chord != chord_id).cloned().collect();
+        kept.extend(voicing.iter().enumerate().map(|(j, &m)| Note {
+            pitch: (m as i32 - shift).clamp(0, 127) as u8,
+            start_beats: start,
+            length_beats: length,
+            velocity: if j == 0 { bass_vel } else { upper_vel },
+            chord: chord_id,
+            ..Default::default()
+        }));
+        kept.sort_by(|a, b| a.start_beats.total_cmp(&b.start_beats).then(a.pitch.cmp(&b.pitch)));
+        Command::SetClipNotes { track_id, clip_id, notes: kept, length_beats: None }
+    };
+    let name = klang_music::theory::display_name(&harmony::describe(chord, key).name);
+    st.execute(Command::Batch { label: tr!("Chord replaced with {name}", name = name), commands: vec![cmd] }, false)
+}
+
+/// A chord of a note clip – notes with the same `Note::chord` – and its name.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupChord {
+    pub track_id: Id,
+    pub clip_id: Id,
+    pub chord_id: u32,
+    /// Position in the project and length (beats), from the first start to the last end.
+    pub start_beats: f64,
+    pub length_beats: f64,
+    /// Name, degree and function in the key – None if the notes form no chord.
+    pub info: Option<ChordInfo>,
+}
+
+/// The chords (note groups) of every pitched instrument track, in time order per clip.
+pub fn chord_groups(p: &Project, key: &Key) -> Vec<GroupChord> {
+    let mut out = Vec::new();
+    for t in p.tracks.iter().filter(|t| melodic(t)) {
+        let shift = shift_of(t);
+        for c in &t.clips {
+            let ClipSource::Notes { notes, .. } = &c.source else { continue };
+            let mut groups: std::collections::BTreeMap<u32, Vec<&Note>> = std::collections::BTreeMap::new();
+            for n in notes.iter().filter(|n| n.chord > 0) {
+                groups.entry(n.chord).or_default().push(n);
+            }
+            let mut found: Vec<GroupChord> = groups
+                .into_iter()
+                .map(|(id, g)| {
+                    let start = g.iter().map(|n| n.start_beats).fold(f64::INFINITY, f64::min);
+                    let end = g.iter().map(|n| n.start_beats + n.length_beats).fold(f64::NEG_INFINITY, f64::max);
+                    let sounding = |n: &Note| (n.pitch as i32 + shift).clamp(0, 127) as u8;
+                    let mut weights = [0.0f64; 12];
+                    for n in &g {
+                        weights[(sounding(n) % 12) as usize] += n.length_beats.max(0.01);
+                    }
+                    let bass = g.iter().map(|n| sounding(n)).min().map(|m| m % 12);
+                    let info = harmony::identify(&weights, bass, Some(key)).map(|ch| harmony::describe(&ch, key));
+                    GroupChord { track_id: t.id, clip_id: c.id, chord_id: id, start_beats: c.start_beats + start, length_beats: end - start, info }
+                })
+                .collect();
+            found.sort_by(|a, b| a.start_beats.total_cmp(&b.start_beats));
+            out.extend(found);
+        }
+    }
+    out
 }
 
 // ------------------------------------------------------------------ Library
@@ -615,6 +720,8 @@ pub struct LineChord {
 pub struct HarmonyLine {
     pub key: KeyInfo,
     pub chords: Vec<LineChord>,
+    /// The chords of the note clips that are units of their own (`Note::chord`).
+    pub groups: Vec<GroupChord>,
 }
 
 /// Chord progression of the whole piece (all instrument tracks with pitch) with mood and breaks.
@@ -632,5 +739,49 @@ pub fn line(st: &AppState, chosen: Option<Key>) -> CmdResult<HarmonyLine> {
             LineChord { start_beats: p.start_beats, length_beats: p.length_beats, info: p.info, mood, bruch }
         })
         .collect();
-    Ok(HarmonyLine { key: info, chords })
+    let groups = chord_groups(&lock(&st.session)?.project, &info.key);
+    Ok(HarmonyLine { key: info, chords, groups })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use klang_music::harmony::parse_chord;
+
+    fn names(st: &AppState, key: &Key) -> Vec<(u32, f64, String)> {
+        chord_groups(&lock(&st.session).unwrap().project, key)
+            .into_iter()
+            .map(|g| (g.chord_id, g.start_beats, g.info.map(|i| i.name).unwrap_or_default()))
+            .collect()
+    }
+
+    #[test]
+    fn written_chords_are_units_named_and_replaced_in_place() {
+        let st = AppState::new();
+        let key = Key { tonic: 0, minor: false, confidence: 1.0 };
+        let chords: Vec<Chord> = ["C", "a", "F", "G7"].iter().map(|c| parse_chord(c, &key).expect("chord")).collect();
+        let (_, w) = write_mode(&st, None, 0.0, &chords, &key, 4.0, None, "test", false).unwrap();
+        assert_eq!(w.chord_ids, vec![1, 2, 3, 4]);
+        assert_eq!(names(&st, &key), vec![(1, 0.0, "C".into()), (2, 4.0, "a".into()), (3, 8.0, "F".into()), (4, 12.0, "G7".into())]);
+        // every note belongs to its chord
+        let p = lock(&st.session).unwrap().project.clone();
+        let ClipSource::Notes { notes, .. } = &p.track(w.track_id).unwrap().clips[0].source else { panic!() };
+        assert!(notes.iter().all(|n| n.chord == 1 + (n.start_beats / 4.0) as u32), "{notes:?}");
+        // writing over the last chord in the same clip: a new number, the old chord is gone
+        let (_, w2) = write_mode(&st, Some(w.track_id), 12.0, &chords[..1], &key, 4.0, Some(chords[2]), "test", false).unwrap();
+        assert_eq!((w2.clip_id, w2.chord_ids.clone()), (w.clip_id, vec![5]));
+        assert_eq!(names(&st, &key).iter().map(|g| g.0).collect::<Vec<_>>(), vec![1, 2, 3, 5]);
+        // right at the end of the clip: the clip grows, in both modes
+        for (at, insert, id) in [(16.0, false, 6), (20.0, true, 7)] {
+            let (_, w3) = write_mode(&st, Some(w.track_id), at, &chords[1..2], &key, 4.0, None, "test", insert).unwrap();
+            assert_eq!((w3.clip_id, w3.chord_ids.clone()), (w.clip_id, vec![id]), "at {at}");
+        }
+        assert_eq!(lock(&st.session).unwrap().project.track(w.track_id).unwrap().clips.len(), 1);
+        // replacing chord 2: same place, same number, one undo step with its name
+        let snap = replace_chord(&st, w.track_id, w.clip_id, 2, &parse_chord("d", &key).unwrap(), &key, Some(chords[0])).unwrap();
+        assert_eq!(names(&st, &key)[1], (2, 4.0, "d".into()));
+        assert_eq!(lock(&st.session).unwrap().undo_label(), Some("Chord replaced with d"));
+        drop(snap);
+        assert!(replace_chord(&st, w.track_id, w.clip_id, 99, &chords[0], &key, None).is_err());
+    }
 }

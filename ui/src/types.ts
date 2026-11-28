@@ -16,6 +16,8 @@ export interface Note {
   bend?: number;
   /** Drums: tuning of the hit in semitones −24…+24 – the key stays the drum (missing = 0). */
   tune?: number;
+  /** Chord unit: notes of a clip with the same number form one chord (missing = none). */
+  chord?: number;
 }
 
 export type ClipSource =
@@ -966,6 +968,28 @@ export interface ExportResult {
 export interface HarmonyLine {
   key: HarmonyKey;
   chords: LineChord[];
+  /** The chord units of the note clips (notes with the same `chord`), in time order per clip. */
+  groups: GroupChord[];
+}
+
+/** A chord unit of a note clip with its name (null: the notes form no chord). */
+export interface GroupChord {
+  trackId: number;
+  clipId: number;
+  chordId: number;
+  /** Position in the project and length (beats). */
+  startBeats: number;
+  lengthBeats: number;
+  info: ChordInfo | null;
+}
+
+/** Where written chords went (harmony_place). */
+export interface WrittenChords {
+  trackId: number;
+  clipId: number;
+  startBeats: number;
+  lengthBeats: number;
+  chordIds: number[];
 }
 
 export interface ChatMessage {

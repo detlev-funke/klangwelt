@@ -159,7 +159,7 @@ they are named or ordered differently) and startBeats = endBeats of the previous
 `analyze_score` takes a doc as well.\n\
 Harmony (circle-of-fifths window \"Harmony\"): `analyze_harmony` reads the key and chord progression (scale degrees, functions), `suggest_chords` \
 suggests continuations and cadences, `preview_chords` plays a progression, `write_chords` voices it in four parts and writes it \
-as notes (track \"Chords\" or trackId). Chords with German note names (H = English B, B = English B♭; minor in lower case: a, fis) or as \
+as notes (track \"Chords\" or trackId) – every chord a unit of its own: its notes share a `chord` number, the timeline moves them together and `analyze_harmony` lists them as `einheiten`; `replace_chord` swaps one in place. Chords with German note names (H = English B, B = English B♭; minor in lower case: a, fis) or as \
 scale degrees (I, ii6, V7, V7/V, I64, N6). For \"write a cadence\": first suggest_chords with cadences:true, then write_chords. \
 With corpus 'barock' or 'bach' the frequencies come only from those pieces.\n\
 Fugue and counterpoint (window \"Fugue\"): the subject is a note clip. `fugue_subject` shows the answer (real/tonal), strettos and \
@@ -252,7 +252,8 @@ fn command_schema() -> Value {
         "vibrato": { "type": "number", "minimum": 0, "maximum": 1, "description": "Vibrato depth in semitones, sets in with a delay (0.3 ≈ vocal); omit = 0" },
         "brightness": { "type": "number", "minimum": -1, "maximum": 1, "description": "Brightness relative to the instrument (−1 darker … +1 brighter); omit = 0" },
         "bend": { "type": "number", "minimum": -12, "maximum": 12, "description": "Slide-in: the note starts this many semitones off and glides in (−2 = from below); omit = 0" },
-        "tune": { "type": "number", "minimum": -24, "maximum": 24, "description": "Drums only: tuning of the hit in semitones – the key stays the drum, it sounds higher or lower; omit = 0" } },
+        "tune": { "type": "number", "minimum": -24, "maximum": 24, "description": "Drums only: tuning of the hit in semitones – the key stays the drum, it sounds higher or lower; omit = 0" },
+        "chord": { "type": "integer", "minimum": 0, "description": "Chord unit: notes of the clip with the same number form one chord (moved and named together); omit = 0 = none" } },
         "required": ["pitch", "startBeats", "lengthBeats", "velocity"] });
     let notes = json!({ "oneOf": [
         { "type": "array", "items": note },
@@ -642,6 +643,11 @@ fn tools(packs: &[&'static str]) -> Vec<Tool> {
                 "beatsPerChord": { "type": "number", "minimum": 0.25, "maximum": 32, "description": "Duration per chord in beats (default: one bar)" },
                 "trackId": id, "preview": { "type": "boolean" },
                 "mode": { "enum": ["ersetzen", "einfuegen"], "description": "ersetzen (default): replace the notes in the range of the target track; einfuegen: make room, everything after it moves back" } }), &["chords"]), false),
+        tool("replace_chord", "Replace a chord",
+            "Replaces one chord unit of a note clip (its notes share `chord` = chordId, see analyze_harmony → einheiten or write_chords → chordIds) \
+             with another chord, voiced anew in four parts at the same place and length. One undo step.",
+            schema(json!({ "trackId": id, "clipId": id, "chordId": { "type": "integer", "minimum": 1 },
+                "chord": { "type": "string", "description": "Chord symbol or scale degree, like in write_chords" }, "key": key_arg.clone() }), &["trackId", "clipId", "chordId", "chord"]), false),
         tool("preview_chords", "Preview chords",
             "Plays a chord progression in four parts (sound of trackId, otherwise pluck) without changing the project.",
             schema(json!({ "chords": chords_arg, "key": key_arg,
@@ -2410,7 +2416,14 @@ impl<S: AgentShell> Agent<S> {
                     }
                     j
                 }).collect();
-                Ok(json!({ "tonart": key.name, "quelle": key.source, "akkorde": akkorde, "anzahl": n }))
+                let einheiten: Vec<Value> = harmony::chord_groups(&lock(&st.session)?.project, &key.key)
+                    .into_iter()
+                    .filter(|g| track.is_none_or(|t| g.track_id == t) && clip.is_none_or(|c| g.clip_id == c))
+                    .take(128)
+                    .map(|g| json!({ "trackId": g.track_id, "clipId": g.clip_id, "chordId": g.chord_id, "startBeats": g.start_beats, "lengthBeats": g.length_beats,
+                        "name": g.info.as_ref().map(|i| i.name.clone()), "stufe": g.info.as_ref().map(|i| i.roman.clone()) }))
+                    .collect();
+                Ok(json!({ "tonart": key.name, "quelle": key.source, "akkorde": akkorde, "anzahl": n, "einheiten": einheiten }))
             }
             "suggest_chords" => {
                 let key = self.key_of(&args)?;
@@ -2498,7 +2511,7 @@ impl<S: AgentShell> Agent<S> {
                     harmony::preview(&st, Some(w.track_id), &chords, &key.key, bpc, None)?;
                 }
                 Ok(json!({
-                    "ok": true, "tonart": key.name, "trackId": w.track_id, "clipId": w.clip_id,
+                    "ok": true, "tonart": key.name, "trackId": w.track_id, "clipId": w.clip_id, "chordIds": w.chord_ids,
                     "startBeats": w.start_beats, "lengthBeats": w.length_beats,
                     "akkorde": chords.iter().zip(&w.voicings).map(|(c, v)| {
                         let mut j = chord_json(&kh::describe(c, &key.key));
@@ -2506,6 +2519,25 @@ impl<S: AgentShell> Agent<S> {
                         j
                     }).collect::<Vec<_>>(),
                 }))
+            }
+            "replace_chord" => {
+                let key = self.key_of(&args)?;
+                let (tid, cid) = (Id(u64_arg(&args, "trackId")?), Id(u64_arg(&args, "clipId")?));
+                let chord_id = u64_arg(&args, "chordId")? as u32;
+                let chord = *chords_of(&json!({ "chords": [args.get("chord").cloned().unwrap_or(Value::Null)] }), &key.key)?
+                    .first()
+                    .ok_or_else(|| tr!("No chords given"))?;
+                // the chord before it in the same clip (for the voice leading)
+                let before = harmony::chord_groups(&lock(&st.session)?.project, &key.key)
+                    .into_iter()
+                    .filter(|g| g.track_id == tid && g.clip_id == cid)
+                    .take_while(|g| g.chord_id != chord_id)
+                    .last()
+                    .and_then(|g| g.info.map(|i| i.chord));
+                harmony::replace_chord(&st, tid, cid, chord_id, &chord, &key.key, before)?;
+                let label = tr!("Chord replaced with {name}", name = klang_music::theory::display_name(&kh::chord_name(&chord, &key.key)));
+                self.changed("replace_chord", label);
+                Ok(json!({ "ok": true, "chordId": chord_id, "akkord": chord_json(&kh::describe(&chord, &key.key)) }))
             }
             "fugue_subject" => {
                 let (tid, cid) = (Id(u64_arg(&args, "trackId")?), Id(u64_arg(&args, "clipId")?));

@@ -352,10 +352,18 @@ pub struct Note {
     /// sampler). Other instruments ignore it.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub tune: f32,
+    /// Chord the note belongs to (0 = none): the notes of a clip with the same
+    /// number form one chord that is selected, moved and named as a unit.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub chord: u32,
 }
 
 fn is_zero(v: &f32) -> bool {
     *v == 0.0
+}
+
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
 }
 
 impl Note {

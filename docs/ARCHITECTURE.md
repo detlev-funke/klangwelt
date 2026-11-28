@@ -1320,25 +1320,36 @@ recording.
   * **Brass and woodwinds** (`klang_dsp::wind`, `Patch::Wind`; kinds `brass`, `woodwind`):
     one voice for all of them (`klang_dsp::blown`, `BlownVoice`), played from what was
     **measured on recordings** (`klang_dsp::voicing`, a `Voicing` per instrument).
-    - **The tone** is a sum of up to 64 partials from one phase (one pulse per period, the
-      lows a little later). Their levels: the instrument's **envelope** over the frequency
+    - **The tone** is a sum of up to 64 partials from one phase. Only the first two are in
+      step: with all of them in step it is one pulse per period, as close to a real bell –
+      and heard as a buzz; the others have fixed phases of their own, as a room mixes them.
+      Their levels: the instrument's **envelope** over the frequency
       (26 third-octave bands from 50 Hz – a trumpet's peak near 1.3 kHz, an oboe's and a
       bassoon's formants), and above its **knee** a fall in a straight line of dB per kHz
       that depends on velocity and pitch (trumpet: 16.5 … 4 dB/kHz, ×0.84 per octave up).
       The fall follows the loudness of the moment (a little later than the loudness itself,
       so the lows speak first), every 16 samples; then all partials together are set to the
       wanted RMS – loudness and brightness are separate curves (after Horner & Beauchamp,
-      Dannenberg). Per note the partials are a few dB uneven (a hash of pitch and partial).
+      Dannenberg). Per note the partials are a few dB uneven (a hash of pitch and partial),
+      and while a note is held every partial wanders by about a decibel on its own (`sway`).
       A clarinet's even partials are missing below 900 Hz in its low register; a flute's and
       a clarinet's fundamental stands out when played softly; high woodwind notes carry
       their partials further against the fundamental (`lift`).
-    - **Noise:** a grain on the tone itself (low-passed noise modulates it by about 1 % –
-      between the partials that is the 43 dB below them that recordings show, and nothing
-      above the tone's own spectrum) and a little breath beside it (a flute's is audible).
-      No tongue burst, no gated noise: both were heard as crackle.
+    - **The room** (`room_db`, `Voicing::warm`): the recordings were made close and on the
+      instrument's axis – thin lows, bright highs. As a room gives an instrument back, the
+      lows are fuller and the highs milder (about 2 dB per octave around 1 kHz, by the
+      instrument's `warm`); without it the winds were heard as artificial, not warm, without
+      body. The track's defaults go with it: no chorus, a little more warmth and room.
+    - **Noise:** a grain on the tone itself (low-passed noise modulates it by about half a
+      percent: it follows the tone's own spectrum and is gone when the tone is) and a
+      little breath beside it (a flute's is audible). Recordings show about twice as much
+      between the partials, but that was heard as noise. No tongue burst, no gated noise:
+      both were heard as crackle.
     - **The player:** a fast rise (an accent overshoots), long notes bloom, tongued ones
       taper, the last note of a phrase fades; the pitch starts flat and settles (low brass
-      notes more); pitch, loudness and brightness wander by what was measured per instrument.
+      notes more); pitch, loudness and brightness wander by what was measured per instrument;
+      on a held note vibrato comes in after a quarter of a second (by the instrument:
+      trumpet and saxophone more, horn and clarinet hardly), moving loudness and brightness too.
       `blown::phrases` finds every note's neighbours (chords lead voice by voice):
       more than 45 ms after the note before = tongued out of silence; right after it = tongued
       softly (the note before is stopped 20 ms early, it never gets silent); overlapping by

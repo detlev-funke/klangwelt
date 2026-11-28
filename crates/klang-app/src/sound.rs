@@ -647,7 +647,8 @@ fn base_spec(kind: InstrumentKind) -> InstrumentSpec {
                 } else {
                     tk!("Woodwinds: flute, clarinet, oboe, saxophone, bassoon – from airy to reedy, with breath and vibrato")
                 },
-                params.into_iter().chain(shaping(0.25, 0.1, 0.35, 0.3)).collect(),
+                // a single wind instrument: no detuned copies by default, a little warmer, a little more room
+                params.into_iter().chain(shaping(0.35, 0.0, 0.42, 0.3)).collect(),
                 vec![pv("tonleiter", tk!("Scale")), pv("akkord", tk!("Chord")), pv("einzelton", tk!("Single note"))],
                 vec![],
             )

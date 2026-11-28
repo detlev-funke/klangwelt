@@ -1,7 +1,7 @@
 //! A blown instrument from what has been measured on real ones – brass and woodwinds.
 //!
-//! **The tone.** A sum of partials, all in step (one pressure pulse per period, as with the
-//! real instruments). Their amplitudes follow what recordings show – measured with
+//! **The tone.** A sum of partials from one phase (the first two in step; all of them in step
+//! is one pulse per period – a buzz). Their amplitudes follow what recordings show – measured with
 //! `blown_lab` on about 900 notes at pp, mf and ff, and in line with the literature (Luce &
 //! Clark 1967, Risset & Mathews 1969, Fletcher & Tarnopolsky 1999, Horner & Beauchamp 1995,
 //! Dannenberg & Derenyi 1998):
@@ -14,6 +14,8 @@
 //! * the spectrum follows the loudness **of the moment** – it opens in the attack (the lows
 //!   first), follows every swell and closes at the end;
 //! * a clarinet's even partials are missing down low, a flute's fundamental stands out;
+//! * the recordings are close and on the axis: as a room gives the instrument back, its lows
+//!   are fuller and its highs milder ([`Voicing::warm`]);
 //! * no two notes have quite the same colour (a few dB up or down per partial), and every
 //!   cycle is a little different from the last (a grain on the tone itself, which is all
 //!   the noise brass has up high); a flute has its breath beside the tone.
@@ -46,7 +48,7 @@ const PARTIALS: usize = 64;
 const CTRL: usize = 16;
 /// Longest time a note sounds after its end (seconds).
 pub const RELEASE: f32 = 0.4;
-/// The pulse spread over the period: the lows leave the bell this much later than the highs
+/// The first partials in the period: the lows leave the bell this much later than the highs
 /// (seconds), and where that ends (Hz).
 const SPREAD_SECS: f32 = 0.0011;
 const SPREAD_HZ: f32 = 1000.0;
@@ -54,6 +56,9 @@ const SPREAD_HZ: f32 = 1000.0;
 const LOUD: f32 = 0.33;
 /// How much softer a note is per unit of velocity (dB).
 const SOFTER_DB: f32 = 14.0;
+/// The grain of a tone: how much its cycles differ (share of the tone, for a middle note at mf).
+/// Recordings show about 0.013 between the partials; that is heard as noise, so less of it.
+const GRAIN: f32 = 0.0055;
 /// While a note is softer than it is held (its attack, its end), the fall above the knee grows:
 /// per dB by this share of what lies between the softest and the hardest note, per dB of velocity.
 const TILT_PER_DB: f32 = 0.73;
@@ -96,6 +101,13 @@ impl Default for Touch {
     fn default() -> Self {
         Self { bright: 0.5, blare: 0.6, crisp: 0.6, air: 1.0, vibrato: 0.1, mute: 0.0, hollow: 0.0, alive: 0.5 }
     }
+}
+
+/// From a recording made close and on the axis to the instrument as a room gives it back
+/// (dB at `hz`): the lows radiate all around and fill the room, the highs leave in a beam –
+/// about 2 dB per octave, around 1 kHz.
+fn room_db(hz: f32) -> f32 {
+    (-1.9 * (hz.max(20.0) / 1000.0).log2()).clamp(-7.0, 7.0)
 }
 
 /// What a straight mute does to the partials at `hz` (dB): the lows stay in the bell, a
@@ -312,9 +324,14 @@ pub struct BlownVoice {
     /// how much pitch, loudness and brightness wander
     wander: f32,
     shimmers: f32,
+    /// every partial a little up and down by itself (dB now, where it is heading)
+    sway: [f32; PARTIALS],
+    sway_to: [f32; PARTIALS],
+    sway_k: f32,
+    sway_depth: f32,
     ticks: u32,
     /// the partials: the envelope at each one, kHz above the knee, the tube taken out of it,
-    /// where in the period it peaks (the tube spreads the pulse: the lows come later)
+    /// where in the period it peaks (the first two in step, the others each somewhere else)
     count: usize,
     phase: f32,
     inc: f32,
@@ -433,7 +450,7 @@ impl BlownVoice {
                 1.0
             };
             let hp = Cx(1.0, 0.0).add(Cx::turn(w).scale(-1.0)).div(Cx(1.0, 0.0).add(Cx::turn(w).scale(-out_r))).abs();
-            let mut db = v.envelope_db(f) + v.uneven_db * uneven(n.midi, k) + c(p.mute) * mute_db(f);
+            let mut db = v.envelope_db(f) + v.warm * room_db(f) + v.uneven_db * uneven(n.midi, k) + c(p.mute) * mute_db(f);
             if k == 0 {
                 db += lone - lift;
             } else if k % 2 == 1 {
@@ -442,7 +459,7 @@ impl BlownVoice {
             env[k] = 10f32.powf(db / 20.0);
             above[k] = (f - v.knee_hz).max(0.0) / 1000.0;
             undo[k] = 1.0 / (tube * hp).max(1e-3);
-            let lag = -2.0 * PI * SPREAD_SECS * SPREAD_HZ * (f / SPREAD_HZ).atan();
+            let lag = -2.0 * PI * SPREAD_SECS * SPREAD_HZ * (f / SPREAD_HZ).atan() + if k >= 2 { PI * uneven(977.0, k) } else { 0.0 };
             (turn_s[k], turn_c[k]) = lag.sin_cos();
         }
 
@@ -483,7 +500,7 @@ impl BlownVoice {
             overshoot: v.overshoot,
             glide: if start == Start::Slurred { 100.0 * (ph.from - n.midi).clamp(-12.0, 12.0) } else { 0.0 },
             glide_secs: 0.004 + 0.012 * v.throw,
-            vib: 30.0 * c(p.vibrato),
+            vib: 80.0 * c(p.vibrato) * v.vib_depth * (1.0 + 0.2 * rng.next()),
             vib_level: v.vib_level * (4.0 * c(p.vibrato)).min(1.0),
             vib_hz: 5.4 + 0.3 * rng.next(),
             vib_phase: rng.next().abs() * 2.0 * PI,
@@ -493,6 +510,10 @@ impl BlownVoice {
             flux: Wander::new(0.05, dt),
             wander: alive * v.wander,
             shimmers: alive * v.shimmer,
+            sway: [0.0; PARTIALS],
+            sway_to: [0.0; PARTIALS],
+            sway_k: 1.0 - (-dt / 0.04).exp(),
+            sway_depth: 1.1 * alive * v.shimmer.min(1.5),
             ticks: 0,
             count,
             phase: 0.0,
@@ -508,7 +529,7 @@ impl BlownVoice {
             rng,
             grain: 0.0,
             grain_a,
-            grain_depth: alive * v.grain * 0.013 * (293.0 / f0).sqrt().clamp(0.5, 1.6) * (0.75 + 0.6 * velocity * velocity) / (grain_a / (3.0 * (2.0 - grain_a))).sqrt(),
+            grain_depth: alive * v.grain * GRAIN * (293.0 / f0).sqrt().clamp(0.5, 1.2) * (0.75 + 0.6 * velocity * velocity) / (grain_a / (3.0 * (2.0 - grain_a))).sqrt(),
             air: 0.03 * v.air * p.air.clamp(0.0, 8.0) * LOUD * (0.5 + 0.5 * velocity),
             air_now: 0.0,
             air_lo: [0.0; 3],
@@ -556,9 +577,14 @@ impl BlownVoice {
         self.ticks += 1;
         let shimmer = self.shimmers * self.shimmer.step(n, &mut self.rng);
         let flux = self.shimmers * self.flux.step(n, &mut self.rng);
+        // one partial after the other gets a new place to wander to (each about every 85 ms)
+        let turn = (n % 256) as usize;
+        if turn < self.count {
+            self.sway_to[turn] = self.sway_depth * self.rng.next();
+        }
         let mut wave = 0.0;
-        if (self.vib > 0.0 || self.vib_level > 0.0) && t > 0.18 {
-            let ramp = ((t - 0.18) / 0.4).min(1.0);
+        if (self.vib > 0.0 || self.vib_level > 0.0) && t > 0.25 {
+            let ramp = ((t - 0.25) / 0.5).min(1.0);
             wave = ramp * (2.0 * PI * self.vib_hz * t + self.vib_phase).sin();
         }
         let level = self.level(t) * (1.0 + 0.07 * shimmer) * (1.0 + self.vib_level * wave);
@@ -591,7 +617,8 @@ impl BlownVoice {
         let mut raw = [0.0f32; PARTIALS];
         let mut power = 0.0f32;
         for (k, r) in raw.iter_mut().enumerate().take(top) {
-            *r = self.env[k] * (-0.11513 * tilt * self.above[k]).exp();
+            self.sway[k] += (self.sway_to[k] - self.sway[k]) * self.sway_k;
+            *r = self.env[k] * (-0.11513 * (tilt * self.above[k] - self.sway[k])).exp();
             power += *r * *r;
         }
         let gain = level.max(0.0) * self.loud / (0.5 * power).sqrt().max(1e-9);
@@ -616,7 +643,7 @@ impl BlownVoice {
         if self.phase >= 1.0 {
             self.phase -= 1.0;
         }
-        // all partials from one phase, in step (one pulse per period): cos(kθ) by repeated rotation
+        // all partials from one phase, each at its own place in the period: cos(kθ + φ) by repeated rotation
         let (s1, c1) = (2.0 * PI * self.phase).sin_cos();
         let (mut s, mut c) = (s1, c1);
         let mut flow = 0.0f32;

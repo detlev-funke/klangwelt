@@ -78,8 +78,13 @@ pub struct Voicing {
     /// A slur: what is there at once of the new note, and how fast the rest comes (seconds).
     pub slur_there: f32,
     pub slur_rise: f32,
-    /// How much vibrato moves the loudness (share at full vibrato).
+    /// How far vibrato moves the pitch (1 = 80 cents at the control's end), and how much it moves
+    /// the loudness (share at full vibrato).
+    pub vib_depth: f32,
     pub vib_level: f32,
+    /// How much of the way from the recordings (close, on the instrument's axis: thin and
+    /// bright) to the instrument as it is heard in a room – fuller lows, milder highs (0…1).
+    pub warm: f32,
     /// Louder per octave up (dB), around `loud_midi`.
     pub higher_db: f32,
     pub loud_midi: f32,
@@ -140,7 +145,9 @@ impl Voicing {
             release: lin(&|v| v.release),
             slur_there: lin(&|v| v.slur_there),
             slur_rise: lin(&|v| v.slur_rise),
+            vib_depth: lin(&|v| v.vib_depth),
             vib_level: lin(&|v| v.vib_level),
+            warm: lin(&|v| v.warm),
             higher_db: lin(&|v| v.higher_db),
             loud_midi: lin(&|v| v.loud_midi),
             at: [lin(&|v| v.at[0]), lin(&|v| v.at[1]), lin(&|v| v.at[2]), lin(&|v| v.at[3])],
@@ -165,7 +172,7 @@ pub const TRUMPET: Voicing = Voicing {
     first_midi: 60.0,
     even_db: 0.0,
     even_midi: 0.0,
-    uneven_db: 3.5,
+    uneven_db: 2.5,
     pedal_hz: 116.54,
     bell_hz: 1250.0,
     throw: 0.43,
@@ -179,16 +186,18 @@ pub const TRUMPET: Voicing = Voicing {
     wander: 1.0,
     shimmer: 1.0,
     grain: 1.0,
-    air: 1.0,
+    air: 0.5,
     air_low_hz: 350.0,
     air_high_hz: 1600.0,
     release: 0.03,
     slur_there: 0.05,
     slur_rise: 0.035,
-    vib_level: 0.0,
+    vib_level: 0.06,
     higher_db: 3.0,
     loud_midi: 72.0,
     at: [0.686, 0.762, 0.686, 0.068],
+    vib_depth: 1.3,
+    warm: 0.7,
 };
 
 /// Flugelhorn – derived from the trumpet (see the module): fuller lows, a lower knee, less
@@ -203,6 +212,8 @@ pub const FLUGELHORN: Voicing = Voicing {
     rise_soft: 0.018,
     bell_hz: 1000.0,
     at: [0.384, 0.303, 0.384, 0.122],
+    vib_depth: 1.0,
+    warm: 0.9,
     ..TRUMPET
 };
 
@@ -223,11 +234,13 @@ pub const TROMBONE: Voicing = Voicing {
     low_midi: 55.0,
     wander: 1.2,
     shimmer: 2.0,
-    grain: 2.2,
+    grain: 1.3,
     release: 0.05,
-    higher_db: 2.7,
+    higher_db: 2.0,
     loud_midi: 55.0,
     at: [0.55, 0.677, 0.55, 0.078],
+    vib_depth: 1.1,
+    warm: 1.0,
     ..TRUMPET
 };
 
@@ -246,11 +259,14 @@ pub const HORN: Voicing = Voicing {
     low_midi: 55.0,
     wander: 1.8,
     shimmer: 1.1,
-    grain: 1.4,
+    grain: 1.1,
     release: 0.025,
-    higher_db: 3.6,
+    higher_db: 2.2,
     loud_midi: 55.0,
     at: [0.35, 0.388, 0.35, 0.112],
+    vib_depth: 0.45,
+    vib_level: 0.03,
+    warm: 1.0,
     ..TRUMPET
 };
 
@@ -271,11 +287,14 @@ pub const TUBA: Voicing = Voicing {
     low_midi: 40.0,
     wander: 1.7,
     shimmer: 2.2,
-    grain: 2.0,
+    grain: 1.3,
     release: 0.05,
     higher_db: 1.8,
     loud_midi: 40.0,
     at: [0.335, 0.4475, 0.335, 0.105],
+    vib_depth: 0.5,
+    vib_level: 0.03,
+    warm: 0.8,
     ..TRUMPET
 };
 
@@ -295,7 +314,7 @@ pub const FLUTE: Voicing = Voicing {
     first_soft: 31.0,
     first_high: 4.0,
     first_midi: 72.0,
-    uneven_db: 5.0,
+    uneven_db: 3.5,
     rise: 0.035,
     rise_soft: 0.03,
     settle: 12.0,
@@ -303,7 +322,7 @@ pub const FLUTE: Voicing = Voicing {
     wander: 1.0,
     shimmer: 2.5,
     grain: 0.5,
-    air: 1.2,
+    air: 0.7,
     air_low_hz: 500.0,
     air_high_hz: 9000.0,
     release: 0.02,
@@ -312,6 +331,8 @@ pub const FLUTE: Voicing = Voicing {
     higher_db: 2.9,
     loud_midi: 79.0,
     at: [0.1635, 0.13, 0.424, 0.705],
+    vib_depth: 0.53,
+    warm: 0.5,
     ..REED
 };
 
@@ -330,7 +351,7 @@ pub const CLARINET: Voicing = Voicing {
     first_midi: 60.0,
     even_db: -36.0,
     even_midi: 56.0,
-    uneven_db: 5.0,
+    uneven_db: 3.5,
     rise: 0.03,
     rise_soft: 0.03,
     settle: 0.0,
@@ -338,7 +359,7 @@ pub const CLARINET: Voicing = Voicing {
     wander: 0.5,
     shimmer: 0.75,
     grain: 0.2,
-    air: 0.8,
+    air: 0.4,
     air_low_hz: 300.0,
     air_high_hz: 5000.0,
     release: 0.016,
@@ -346,6 +367,8 @@ pub const CLARINET: Voicing = Voicing {
     higher_db: 2.1,
     loud_midi: 67.0,
     at: [0.3345, 0.31, 0.568, 0.435],
+    vib_depth: 0.13,
+    warm: 0.5,
     ..REED
 };
 
@@ -358,7 +381,7 @@ pub const OBOE: Voicing = Voicing {
     tilt_hard: 5.5,
     tilt_octave: 0.9,
     tilt_midi: 72.0,
-    uneven_db: 6.0,
+    uneven_db: 4.0,
     rise: 0.012,
     rise_soft: 0.02,
     settle: 12.0,
@@ -366,12 +389,14 @@ pub const OBOE: Voicing = Voicing {
     wander: 0.6,
     shimmer: 0.6,
     grain: 0.3,
-    air: 0.5,
+    air: 0.3,
     release: 0.03,
     vib_level: 0.1,
     higher_db: 0.5,
     loud_midi: 72.0,
     at: [0.6645, 0.56, 0.768, 0.06],
+    vib_depth: 0.57,
+    warm: 0.6,
     ..REED
 };
 
@@ -385,7 +410,7 @@ pub const SAX: Voicing = Voicing {
     tilt_curve: 1.5,
     tilt_octave: 0.95,
     tilt_midi: 62.0,
-    uneven_db: 6.0,
+    uneven_db: 4.0,
     rise: 0.022,
     rise_soft: 0.025,
     settle: 12.0,
@@ -393,7 +418,7 @@ pub const SAX: Voicing = Voicing {
     wander: 0.8,
     shimmer: 1.8,
     grain: 0.5,
-    air: 2.0,
+    air: 0.8,
     air_low_hz: 400.0,
     air_high_hz: 3000.0,
     release: 0.06,
@@ -401,6 +426,8 @@ pub const SAX: Voicing = Voicing {
     higher_db: -0.3,
     loud_midi: 62.0,
     at: [0.4995, 0.46, 0.688, 0.21],
+    vib_depth: 1.0,
+    warm: 0.8,
     ..REED
 };
 
@@ -413,7 +440,7 @@ pub const BASSOON: Voicing = Voicing {
     tilt_hard: 7.8,
     tilt_octave: 0.92,
     tilt_midi: 48.0,
-    uneven_db: 7.0,
+    uneven_db: 4.0,
     rise: 0.018,
     rise_soft: 0.02,
     settle: 15.0,
@@ -423,12 +450,14 @@ pub const BASSOON: Voicing = Voicing {
     wander: 1.5,
     shimmer: 1.5,
     grain: 0.8,
-    air: 0.8,
+    air: 0.4,
     release: 0.038,
     vib_level: 0.05,
     higher_db: 0.0,
     loud_midi: 48.0,
     at: [0.387, 0.41, 0.648, 0.285],
+    vib_depth: 0.86,
+    warm: 0.7,
     ..REED
 };
 

@@ -1080,7 +1080,7 @@ a.set-option { color: var(--muted); text-decoration: none; }
 .hc-melody { display: flex; flex-direction: column; gap: 6px; }
 .hc-mel-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .hc-mel-track { max-width: 14em; }
-.hc-mel-fit { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.hc-mel-keys, .hc-mel-fit { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .hc-mel-fit:empty { display: none; }
 .hc-chip.hc-mkey.on, .hc-chip.hc-fit.on { border-color: rgba(110, 231, 216, .6); background: rgba(110, 231, 216, .1); }
 .hc-chip em { font-style: normal; font-size: 10.5px; color: var(--muted); }

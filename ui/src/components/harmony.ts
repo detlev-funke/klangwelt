@@ -1265,7 +1265,7 @@ export function harmonyPanel(): { el: HTMLElement; update(): void } {
         ? h("div", { class: "hint" }, t("No melody yet – play or write one into an instrument track."))
         : melodyError
           ? h("div", { class: "hint" }, melodyError)
-          : h("div", { class: "hc-chips hc-mel-keys" }, h("span", { class: "muted" }, t("Key of the melody:")), ...keys),
+          : h("div", { class: "hc-mel-keys" }, h("span", { class: "muted" }, t("Key of the melody:")), ...keys),
       ...(info.length ? [h("div", { class: "hint hc-mel-info" }, info.join(" · "))] : []),
       h("div", { class: "hc-actions" },
         h("button", {

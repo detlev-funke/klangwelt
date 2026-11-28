@@ -1,0 +1,191 @@
+{
+  "version": "2026.11.28+2257",
+  "date": "2026-11-28T22:57+01:00",
+  "entries": [
+    {
+      "id": "update-in-whats-new",
+      "type": "added",
+      "platform": "browser",
+      "title": {
+        "en": "Look for a new version in What's new",
+        "de": "In den Neuigkeiten nach einer neuen Version sehen",
+        "fr": "Rechercher une nouvelle version dans les Nouveautés",
+        "it": "Cercare una nuova versione nelle Novità",
+        "es": "Buscar una nueva versión en Novedades",
+        "nl": "In Wat is er nieuw naar een nieuwe versie zoeken",
+        "pl": "Szukanie nowej wersji w Nowościach"
+      },
+      "text": {
+        "en": "when the window opens, Klangwelt looks on the server for a newer version and offers \"Update now\" – the installed app on a phone often stayed on an old version because it is mostly brought back from the background instead of being started anew. Only the button downloads the new version, and the open project comes along; nothing is checked in the background.",
+        "de": "Beim Öffnen des Fensters sieht Klangwelt auf dem Server nach einer neueren Version und bietet „Jetzt aktualisieren“ an – die installierte App auf dem Handy blieb oft auf einer alten Version, weil sie meist aus dem Hintergrund zurückgeholt statt neu gestartet wird. Erst der Knopf lädt die neue Version, das offene Projekt kommt mit; im Hintergrund wird nichts geprüft.",
+        "fr": "à l’ouverture de la fenêtre, Klangwelt cherche une version plus récente sur le serveur et propose « Mettre à jour » – l’application installée sur un téléphone restait souvent sur une ancienne version, car elle est surtout rappelée depuis l’arrière-plan au lieu d’être relancée. Seul le bouton télécharge la nouvelle version, et le projet ouvert la suit ; rien n’est vérifié en arrière-plan.",
+        "it": "all’apertura della finestra Klangwelt cerca sul server una versione più recente e propone «Aggiorna ora» – l’app installata sul telefono restava spesso a una versione vecchia, perché di solito viene richiamata dallo sfondo invece di essere riavviata. Solo il pulsante scarica la nuova versione, e il progetto aperto la segue; in background non si controlla nulla.",
+        "es": "al abrir la ventana, Klangwelt busca en el servidor una versión más reciente y ofrece «Actualizar ahora»: la app instalada en el móvil se quedaba a menudo en una versión antigua, porque casi siempre se recupera del segundo plano en lugar de iniciarse de nuevo. Solo el botón descarga la nueva versión, y el proyecto abierto se mantiene; en segundo plano no se comprueba nada.",
+        "nl": "bij het openen van het venster kijkt Klangwelt op de server of er een nieuwere versie is en biedt „Nu bijwerken” aan – de geïnstalleerde app op een telefoon bleef vaak op een oude versie, omdat hij meestal uit de achtergrond wordt teruggehaald in plaats van opnieuw gestart. Pas de knop downloadt de nieuwe versie, en het open project gaat mee; op de achtergrond wordt niets gecontroleerd.",
+        "pl": "po otwarciu okna Klangwelt sprawdza na serwerze, czy jest nowsza wersja, i proponuje „Zaktualizuj teraz” – zainstalowana aplikacja na telefonie często zostawała przy starej wersji, bo zwykle jest przywracana z tła, a nie uruchamiana od nowa. Dopiero przycisk pobiera nową wersję, a otwarty projekt zostaje; w tle nic nie jest sprawdzane."
+      },
+      "dev": "update.ts checkForUpdate compares the server's sw.js VERSION with the running worker's (message klangwelt:version, web/sw.ts); installUpdate calls registration.update() and reloads keeping the project."
+    },
+    {
+      "id": "timeline-scrollbar",
+      "type": "added",
+      "title": {
+        "en": "Scrollbar below the tracks",
+        "de": "Scrollleiste unter den Spuren",
+        "fr": "Barre de défilement sous les pistes",
+        "it": "Barra di scorrimento sotto le tracce",
+        "es": "Barra de desplazamiento bajo las pistas",
+        "nl": "Schuifbalk onder de sporen",
+        "pl": "Pasek przewijania pod ścieżkami"
+      },
+      "text": {
+        "en": "the bar stands for the whole piece and its thumb for the part you see – drag it to move through time, click beside it to jump one view further, or turn the mouse wheel over it.",
+        "de": "Die Leiste steht für das ganze Stück, ihr Griff für den sichtbaren Teil – zieh ihn, um durch die Zeit zu wandern, klick daneben, um eine Ansicht weiterzuspringen, oder dreh das Mausrad über der Leiste.",
+        "fr": "la barre représente tout le morceau et sa poignée la partie visible – faites-la glisser pour vous déplacer dans le temps, cliquez à côté pour avancer d’une vue, ou tournez la molette au-dessus.",
+        "it": "la barra rappresenta tutto il brano e la sua maniglia la parte visibile – trascinala per muoverti nel tempo, clicca accanto per saltare di una vista, oppure gira la rotellina sopra di essa.",
+        "es": "la barra representa toda la pieza y su tirador la parte visible: arrástralo para moverte por el tiempo, haz clic al lado para saltar una vista o gira la rueda del ratón sobre ella.",
+        "nl": "de balk staat voor het hele stuk en de greep voor het zichtbare deel – sleep hem om door de tijd te bewegen, klik ernaast om een weergave verder te springen, of draai het muiswiel boven de balk.",
+        "pl": "pasek odpowiada całemu utworowi, a jego uchwyt widocznej części – przeciągnij go, by przesuwać się w czasie, kliknij obok, by przeskoczyć o widok, albo obróć kółko myszy nad paskiem."
+      },
+      "dev": "timeline.ts: .tl-hscroll over the canvas; geometry in editmath.ts hScroll (piece rounded to bars + room, always reaching the view)."
+    },
+    {
+      "id": "chord-units",
+      "type": "added",
+      "title": {
+        "en": "Chords move as a whole",
+        "de": "Akkorde verschieben sich als Ganzes",
+        "fr": "Les accords se déplacent d’un bloc",
+        "it": "Gli accordi si spostano in blocco",
+        "es": "Los acordes se mueven enteros",
+        "nl": "Akkoorden verschuiven als geheel",
+        "pl": "Akordy przesuwają się w całości"
+      },
+      "text": {
+        "en": "chords from the Harmony window are units in the track: framed with their name, a click selects the whole chord (a second click one note), dragging moves it and its edge changes every length. Notes you played yourself become a chord with \"Group as chord\" in their menu; \"Ungroup chord\" makes them single notes again.",
+        "de": "Akkorde aus dem Fenster „Harmonie“ sind Einheiten in der Spur: mit Rahmen und Namen, ein Klick markiert den ganzen Akkord (ein zweiter Klick eine Note), Ziehen verschiebt ihn, und sein Rand ändert alle Längen. Selbst gespielte Noten werden mit „Als Akkord gruppieren“ in ihrem Menü zum Akkord; „Akkord auflösen“ macht sie wieder zu einzelnen Noten.",
+        "fr": "les accords de la fenêtre « Harmonie » sont des unités dans la piste : encadrés avec leur nom, un clic sélectionne tout l’accord (un second clic une note), le glisser le déplace et son bord change toutes les durées. Les notes que vous jouez vous-même deviennent un accord avec « Grouper en accord » dans leur menu ; « Dissocier l’accord » en refait des notes séparées.",
+        "it": "gli accordi della finestra «Armonia» sono unità nella traccia: incorniciati con il loro nome, un clic seleziona l’intero accordo (un secondo clic una nota), trascinarlo lo sposta e il suo bordo cambia tutte le durate. Le note suonate da te diventano un accordo con «Raggruppa come accordo» nel loro menu; «Separa l’accordo» le rende di nuovo note singole.",
+        "es": "los acordes de la ventana «Armonía» son unidades en la pista: enmarcados con su nombre, un clic selecciona todo el acorde (un segundo clic una nota), arrastrarlo lo mueve y su borde cambia todas las duraciones. Las notas que tocas tú se convierten en un acorde con «Agrupar como acorde» en su menú; «Separar el acorde» las vuelve notas sueltas.",
+        "nl": "akkoorden uit het venster „Harmonie” zijn eenheden in het spoor: omkaderd met hun naam, een klik selecteert het hele akkoord (een tweede klik één noot), slepen verschuift het en de rand verandert alle lengtes. Noten die je zelf speelt worden een akkoord met „Groeperen als akkoord” in hun menu; „Akkoord opheffen” maakt er weer losse noten van.",
+        "pl": "akordy z okna „Harmonia” są w ścieżce jednostkami: w ramce z nazwą, kliknięcie zaznacza cały akord (drugie kliknięcie jedną nutę), przeciąganie go przesuwa, a jego krawędź zmienia wszystkie długości. Nuty zagrane samodzielnie stają się akordem dzięki „Grupuj jako akord” w ich menu; „Rozgrupuj akord” znów robi z nich pojedyncze nuty."
+      },
+      "dev": "Note.chord groups notes; write_mode numbers chords per clip; harmony::chord_groups names them (HarmonyLine.groups); timeline: unit selection, drill-in, group resize, leaveChords."
+    },
+    {
+      "id": "wind-instruments",
+      "type": "added",
+      "title": {
+        "en": "Brass and woodwinds",
+        "de": "Blechbläser und Holzbläser",
+        "fr": "Cuivres et bois",
+        "it": "Ottoni e legni",
+        "es": "Metales y maderas",
+        "nl": "Koperblazers en houtblazers",
+        "pl": "Instrumenty dęte blaszane i drewniane"
+      },
+      "text": {
+        "en": "two new instruments in the Sound window, generated by Klangwelt itself: trumpet, flugelhorn, trombone, horn, tuba and big band brass; flute, clarinet, oboe, saxophone and bassoon – as starting points in the Character field. Brass gets brighter and brassier the louder you play and has a mute; woodwinds range from airy to reedy, with breath and vibrato.",
+        "de": "Zwei neue Instrumente im Fenster „Klang“, von Klangwelt selbst erzeugt: Trompete, Flügelhorn, Posaune, Horn, Tuba und Big-Band-Blech; Flöte, Klarinette, Oboe, Saxofon und Fagott – als Startpunkte im Charakter-Feld. Blech wird heller und strahlender, je lauter du spielst, und hat einen Dämpfer; Holzbläser reichen von luftig bis rohrig, mit Atem und Vibrato.",
+        "fr": "deux nouveaux instruments dans la fenêtre « Son », générés par Klangwelt lui-même : trompette, bugle, trombone, cor, tuba et cuivres de big band ; flûte, clarinette, hautbois, saxophone et basson – comme points de départ dans le champ Caractère. Les cuivres deviennent plus brillants et éclatants plus vous jouez fort et ont une sourdine ; les bois vont de l’aérien à l’anché, avec souffle et vibrato.",
+        "it": "due nuovi strumenti nella finestra «Suono», generati da Klangwelt stesso: tromba, flicorno, trombone, corno, tuba e ottoni da big band; flauto, clarinetto, oboe, sassofono e fagotto – come punti di partenza nel campo Carattere. Gli ottoni diventano più brillanti e squillanti più forte suoni e hanno una sordina; i legni vanno dall’arioso al suono d’ancia, con fiato e vibrato.",
+        "es": "dos instrumentos nuevos en la ventana «Sonido», generados por el propio Klangwelt: trompeta, fliscorno, trombón, trompa, tuba y metales de big band; flauta, clarinete, oboe, saxofón y fagot, como puntos de partida en el campo Carácter. Los metales suenan más brillantes cuanto más fuerte tocas y tienen sordina; las maderas van de aireadas a lengüeta, con aliento y vibrato.",
+        "nl": "twee nieuwe instrumenten in het venster „Klank”, door Klangwelt zelf gemaakt: trompet, flügelhorn, trombone, hoorn, tuba en bigbandkoper; fluit, klarinet, hobo, saxofoon en fagot – als startpunten in het veld Karakter. Koper wordt helderder en stralender naarmate je harder speelt en heeft een demper; houtblazers gaan van luchtig tot rietachtig, met adem en vibrato.",
+        "pl": "dwa nowe instrumenty w oknie „Brzmienie”, generowane przez sam Klangwelt: trąbka, flugelhorn, puzon, waltornia, tuba i blacha big bandu; flet, klarnet, obój, saksofon i fagot – jako punkty startowe w polu Charakter. Blacha jaśnieje i nabiera blasku, im głośniej grasz, i ma tłumik; drewno brzmi od przewiewnego po stroikowe, z oddechem i wibrato."
+      },
+      "dev": "klang-dsp: blown.rs – one voice for all winds: partials from the instrument's measured envelope, a fall above its knee (dB per kHz; the saxophone's a shelf, voicing::above; its upper partials a pulse per period that jitters, Voicing::scatter / rasp) that follows the loudness of the moment, RMS set every 16 samples, a grain instead of breath noise, brass through a tube in an arena slot; notes know their neighbours (blown::phrases → Plan gap/cut/glide_from/glide_to, wire NOTE_FIELDS 14): tongued, tongued softly, slurred. voicing.rs – a Voicing per instrument measured on recordings (trumpet, trombone, horn, tuba, flute, clarinet, oboe, alto saxophone, bassoon; flugelhorn derived), blended by the controls (wind::voiced). blown_lab.rs – measuring bench (tests only, KLANG_REF_DIR; recordings never in the repository; blown_fit finds a voicing's spectrum numbers from all notes at once, blown_texture compares held notes beyond their spectrum). wind.rs: WindVoice is the blown voice; the waveguide voices remain as render_bore to compare with. Patch::Wind (wire kind 7), InstrumentKind::Brass/Woodwind with sound::spec, character mapping, report and GM programs."
+    },
+    {
+      "id": "melody-accompaniment",
+      "type": "added",
+      "title": {
+        "en": "Chords for a melody",
+        "de": "Akkorde zur Melodie",
+        "fr": "Des accords pour une mélodie",
+        "it": "Accordi per una melodia",
+        "es": "Acordes para una melodía",
+        "nl": "Akkoorden bij een melodie",
+        "pl": "Akordy do melodii"
+      },
+      "text": {
+        "en": "the Harmony window finds the key of a melody track – the likeliest keys with how well they fit, notes outside the key, pentatonic lines, modulations bar by bar – and \"Chords for the melody\" writes chords that carry it into the chord track: one per chord duration, simple (I, IV, V, vi), pop, chorale or jazz, closing with a cadence. Then pick any chord and swap it for one of those that fit the melody there. The agent can do the same.",
+        "de": "Das Fenster „Harmonie“ erkennt die Tonart einer Melodiespur – die wahrscheinlichsten Tonarten und wie gut sie passen, Töne außerhalb der Tonart, pentatonische Linien, Modulationen Takt für Takt – und „Akkorde zur Melodie“ schreibt Akkorde, die sie tragen, in die Akkordspur: einen je Akkorddauer, einfach (I, IV, V, vi), Pop, Choral oder Jazz, mit Kadenz am Schluss. Danach jeden Akkord wählen und gegen einen tauschen, der dort zur Melodie passt. Der Agent kann das auch.",
+        "fr": "la fenêtre « Harmonie » trouve la tonalité d’une piste de mélodie – les tonalités les plus probables et leur adéquation, les notes hors tonalité, les lignes pentatoniques, les modulations mesure par mesure – et « Accords pour la mélodie » écrit des accords qui la portent dans la piste d’accords : un par durée d’accord, simple (I, IV, V, vi), pop, choral ou jazz, avec une cadence finale. Choisissez ensuite n’importe quel accord et échangez-le contre un de ceux qui conviennent à la mélodie à cet endroit. L’agent peut faire de même.",
+        "it": "la finestra «Armonia» trova la tonalità di una traccia melodica – le tonalità più probabili e quanto si adattano, le note fuori tonalità, le linee pentatoniche, le modulazioni battuta per battuta – e «Accordi per la melodia» scrive nella traccia degli accordi accordi che la sostengono: uno per durata d’accordo, semplice (I, IV, V, vi), pop, corale o jazz, con una cadenza finale. Poi scegli un accordo qualsiasi e sostituiscilo con uno di quelli che lì si adattano alla melodia. Anche l’agente può farlo.",
+        "es": "la ventana «Armonía» reconoce la tonalidad de una pista de melodía (las tonalidades más probables y cuánto encajan, notas fuera de la tonalidad, líneas pentatónicas, modulaciones compás a compás) y «Acordes para la melodía» escribe en la pista de acordes acordes que la sostienen: uno por duración de acorde, sencillo (I, IV, V, vi), pop, coral o jazz, con una cadencia final. Después elige cualquier acorde y cámbialo por uno de los que encajan allí con la melodía. El agente también puede hacerlo.",
+        "nl": "het venster „Harmonie” herkent de toonsoort van een melodiespoor – de waarschijnlijkste toonsoorten en hoe goed ze passen, noten buiten de toonsoort, pentatonische lijnen, modulaties maat voor maat – en „Akkoorden bij de melodie” schrijft akkoorden die haar dragen in het akkoordspoor: één per akkoordduur, eenvoudig (I, IV, V, vi), pop, koraal of jazz, met een cadens aan het eind. Kies daarna een akkoord en ruil het voor een van de akkoorden die daar bij de melodie passen. De agent kan dat ook.",
+        "pl": "okno „Harmonia” rozpoznaje tonację ścieżki z melodią – najbardziej prawdopodobne tonacje i to, jak pasują, dźwięki spoza tonacji, linie pentatoniczne, modulacje takt po takcie – a „Akordy do melodii” zapisuje na ścieżce akordów akordy, które ją niosą: jeden na długość akordu, prosto (I, IV, V, vi), pop, chorał albo jazz, z kadencją na końcu. Potem wybierz dowolny akord i zamień go na jeden z tych, które tam pasują do melodii. Agent też to potrafi."
+      },
+      "dev": "klang-music accompany.rs (melody_keys, harmonize: Viterbi over slots with fit + circle-of-fifths steps, fits_at); klang-app harmony.rs melody_view/accompany/melody_fit, commands melody_view/melody_accompany/melody_fit, agent tools analyze_melody/harmonize_melody; harmony.ts section \"Accompany a melody\"."
+    },
+    {
+      "id": "drag-notes-out-deletes",
+      "type": "changed",
+      "title": {
+        "en": "Notes dragged out of their track are deleted",
+        "de": "Aus der Spur gezogene Noten werden gelöscht",
+        "fr": "Les notes sorties de leur piste sont supprimées",
+        "it": "Le note trascinate fuori dalla traccia vengono eliminate",
+        "es": "Las notas arrastradas fuera de su pista se eliminan",
+        "nl": "Noten die uit hun spoor worden gesleept, worden verwijderd",
+        "pl": "Nuty wyciągnięte ze ścieżki są usuwane"
+      },
+      "text": {
+        "en": "instead of landing somewhere in the track where you can't see them. While the pointer is outside the visible lanes, the notes show in red with \"Release: delete\"; back inside they move as usual, and Ctrl+Z brings deleted notes back.",
+        "de": "Statt irgendwo in der Spur zu landen, wo man sie nicht mehr sieht. Solange der Zeiger außerhalb der sichtbaren Tonreihen ist, erscheinen die Noten rot mit „Loslassen: löschen“; zurück in der Spur verschieben sie sich wie gewohnt, und Strg+Z holt gelöschte Noten zurück.",
+        "fr": "au lieu d’atterrir quelque part dans la piste où on ne les voit plus. Tant que le pointeur est hors des lignes visibles, les notes apparaissent en rouge avec « Relâcher : supprimer » ; de retour dans la piste, elles se déplacent normalement, et Ctrl+Z rétablit les notes supprimées.",
+        "it": "invece di finire da qualche parte nella traccia dove non si vedono più. Finché il puntatore è fuori dalle righe visibili, le note appaiono in rosso con «Rilascia: elimina»; tornate nella traccia si spostano come al solito, e Ctrl+Z ripristina le note eliminate.",
+        "es": "en lugar de acabar en algún lugar de la pista donde ya no se ven. Mientras el puntero está fuera de las líneas visibles, las notas aparecen en rojo con «Soltar: eliminar»; de vuelta en la pista se mueven como siempre, y Ctrl+Z recupera las notas eliminadas.",
+        "nl": "in plaats van ergens in het spoor te belanden waar je ze niet meer ziet. Zolang de aanwijzer buiten de zichtbare toonrijen is, worden de noten rood met „Loslaten: verwijderen”; terug in het spoor verschuiven ze zoals gewoonlijk, en Ctrl+Z haalt verwijderde noten terug.",
+        "pl": "zamiast lądować gdzieś w ścieżce, gdzie ich już nie widać. Dopóki wskaźnik jest poza widocznymi rzędami, nuty są czerwone z napisem „Puść: usuń”; po powrocie do ścieżki przesuwają się jak zwykle, a Ctrl+Z przywraca usunięte nuty."
+      },
+      "dev": "timeline.ts: Drag.out from #outsideLanes (visible lanes of the row, canvas width); #deleteDraggedOut commits one setClipNotes batch."
+    },
+    {
+      "id": "tune-drum-hits",
+      "type": "changed",
+      "title": {
+        "en": "Tune drum hits instead of switching drums",
+        "de": "Trommelschläge stimmen statt Trommel wechseln",
+        "fr": "Accorder les coups de batterie au lieu de changer de fût",
+        "it": "Accordare i colpi di batteria invece di cambiare tamburo",
+        "es": "Afinar los golpes de batería en lugar de cambiar de tambor",
+        "nl": "Drumslagen stemmen in plaats van van trommel te wisselen",
+        "pl": "Strojenie uderzeń perkusji zamiast zmiany bębna"
+      },
+      "text": {
+        "en": "on a drum track ↑ / ↓ (and \"Tune\" in the menu of selected hits) now make a hit higher or lower – a kick drum stays a kick drum, and the hit shows its tuning. The track's pitch tunes all drums, the expression lane offers \"Tuning\", and the switch \"Drum kit | Pitch\" now sits right in the track header.",
+        "de": "In einer Schlagzeug-Spur machen ↑ / ↓ (und „Stimmen“ im Menü markierter Schläge) einen Schlag jetzt höher oder tiefer – eine Bassdrum bleibt eine Bassdrum, und der Schlag zeigt seine Stimmung. Die Tonhöhe der Spur stimmt alle Trommeln, die Ausdrucksspur bietet „Stimmung“, und der Schalter „Schlagzeug | Tonhöhe“ sitzt jetzt direkt im Spurkopf.",
+        "fr": "dans une piste de batterie, ↑ / ↓ (et « Accorder » dans le menu des coups sélectionnés) rendent désormais un coup plus haut ou plus bas – une grosse caisse reste une grosse caisse, et le coup affiche son accord. La hauteur de la piste accorde tous les fûts, la ligne d’expression propose « Accord », et le commutateur « Kit de batterie | Hauteur » se trouve maintenant dans l’en-tête de la piste.",
+        "it": "in una traccia di batteria ↑ / ↓ (e «Accorda» nel menu dei colpi selezionati) rendono ora un colpo più alto o più basso – una cassa resta una cassa, e il colpo mostra la sua accordatura. L’altezza della traccia accorda tutti i tamburi, la corsia dell’espressione offre «Accordatura», e l’interruttore «Kit di batteria | Altezza» ora si trova direttamente nell’intestazione della traccia.",
+        "es": "en una pista de batería, ↑ / ↓ (y «Afinar» en el menú de los golpes seleccionados) hacen ahora un golpe más agudo o más grave: un bombo sigue siendo un bombo, y el golpe muestra su afinación. La altura de la pista afina todos los tambores, la línea de expresión ofrece «Afinación» y el interruptor «Kit de batería | Altura» está ahora en la cabecera de la pista.",
+        "nl": "in een drumspoor maken ↑ / ↓ (en „Stemmen” in het menu van geselecteerde slagen) een slag nu hoger of lager – een basdrum blijft een basdrum, en de slag toont zijn stemming. De toonhoogte van het spoor stemt alle trommels, de expressiebaan biedt „Stemming”, en de schakelaar „Drumkit | Toonhoogte” zit nu direct in de spoorkop.",
+        "pl": "na ścieżce perkusji ↑ / ↓ (oraz „Strój” w menu zaznaczonych uderzeń) sprawiają teraz, że uderzenie brzmi wyżej lub niżej – stopa pozostaje stopą, a uderzenie pokazuje swoje strojenie. Wysokość ścieżki stroi wszystkie bębny, pas ekspresji oferuje „Strojenie”, a przełącznik „Zestaw perkusyjny | Wysokość” jest teraz bezpośrednio w nagłówku ścieżki."
+      },
+      "dev": "Note.tune (±24 st, drums only): drums::tuned_rate generates the hit at sr·2^(−tune/12) (live voice and render_drums alike); sound::kit_tune adds the track pitch in the drum kit; wire NOTE_FIELDS 13."
+    },
+    {
+      "id": "harmony-live",
+      "type": "changed",
+      "title": {
+        "en": "Harmony window works live with the track",
+        "de": "Fenster Harmonie arbeitet live mit der Spur",
+        "fr": "La fenêtre Harmonie travaille en direct avec la piste",
+        "it": "La finestra Armonia lavora dal vivo con la traccia",
+        "es": "La ventana Armonía trabaja en directo con la pista",
+        "nl": "Venster Harmonie werkt live met het spoor",
+        "pl": "Okno Harmonia działa na żywo ze ścieżką"
+      },
+      "text": {
+        "en": "like the beat grid in the Rhythm window: every chord you add goes straight into the track, one undo step each – no more collecting a queue and writing it. With a chord clip selected, the progression is that clip: click a chord to pick it, add the next one after it, swap it with \"↻ instead of …\" or remove it, and whatever you move in the track shows up at once.",
+        "de": "Wie das Beat-Raster im Fenster „Rhythmus“: Jeder Akkord, den du hinzufügst, kommt sofort in die Spur, je ein Rückgängig-Schritt – keine Schlange mehr sammeln und schreiben. Ist ein Akkord-Clip gewählt, ist die Folge dieser Clip: Akkord anklicken zum Auswählen, den nächsten dahinter anhängen, mit „↻ statt …“ tauschen oder entfernen – was du in der Spur verschiebst, erscheint sofort.",
+        "fr": "comme la grille de rythme de la fenêtre « Rythme » : chaque accord ajouté va directement dans la piste, une étape d’annulation chacun – plus besoin de constituer une file puis de l’écrire. Avec un clip d’accords sélectionné, la progression est ce clip : cliquez sur un accord pour le choisir, ajoutez le suivant après lui, remplacez-le avec « ↻ à la place de … » ou supprimez-le ; ce que vous déplacez dans la piste apparaît aussitôt.",
+        "it": "come la griglia ritmica della finestra «Ritmo»: ogni accordo aggiunto va subito nella traccia, un passo di annullamento ciascuno – niente più coda da raccogliere e scrivere. Con una clip di accordi selezionata, la progressione è quella clip: clicca un accordo per sceglierlo, aggiungi il successivo dopo, sostituiscilo con «↻ al posto di …» o rimuovilo; ciò che sposti nella traccia appare subito.",
+        "es": "como la cuadrícula de la ventana «Ritmo»: cada acorde que añades va directamente a la pista, un paso de deshacer cada uno; ya no hay que reunir una cola y escribirla. Con un clip de acordes seleccionado, la progresión es ese clip: haz clic en un acorde para elegirlo, añade el siguiente tras él, cámbialo con «↻ en lugar de …» o quítalo; lo que muevas en la pista aparece al instante.",
+        "nl": "zoals het beatraster in het venster „Ritme”: elk akkoord dat je toevoegt gaat meteen in het spoor, telkens één stap ongedaan maken – geen wachtrij meer verzamelen en schrijven. Met een akkoordclip geselecteerd is de reeks die clip: klik op een akkoord om het te kiezen, voeg het volgende erna toe, ruil het met „↻ in plaats van …” of verwijder het; wat je in het spoor verschuift, verschijnt meteen.",
+        "pl": "jak siatka rytmu w oknie „Rytm”: każdy dodany akord trafia od razu do ścieżki, po jednym kroku cofania – bez zbierania kolejki i zapisywania. Gdy wybrany jest klip z akordami, progresja jest tym klipem: kliknij akord, aby go wybrać, dodaj następny po nim, zamień go przez „↻ zamiast …” albo usuń; to, co przesuniesz w ścieżce, pojawia się od razu."
+      },
+      "dev": "harmony.ts: boundClip/place/replaceCurrent/pick, harmony_place + harmony_replace_chord; write_mode appends to a target clip ending at the position."
+    }
+  ]
+}

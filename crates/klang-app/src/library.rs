@@ -766,7 +766,7 @@ impl klang_engine::PreviewSource for ScorePlayer {
             crate::sound::render_instrument(Some(&self.inst), &specs, total, self.sr as f32).into()
         };
         let send = crate::sound::reverb_send(Some(&self.inst));
-        Some((klang_engine::PlacedClip { start_frame: start, data, side: None, gain_l: 0.8, gain_r: 0.8, send }, until))
+        Some((klang_engine::PlacedClip { start_frame: start, data, side: None, gain_l: 0.8, gain_r: 0.8, send, itd: 0.0 }, until))
     }
 }
 

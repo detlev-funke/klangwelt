@@ -1462,6 +1462,46 @@ recording.
   point.
 * Planned: modal synthesis (bells, wood, metal), effects.
 
+## Room (`klang_core::stage`, `ui/src/components/room.ts`)
+
+The tracks as an orchestra in a hall: every track can have a **place**
+(`Track.place`, metres: x right, y up, z forward from the conductor's podium) and
+the project a **stage** (`Project.stage`: the listener's ears, its yaw, on/off).
+Both are plain patch fields (`SetTrack { place }`, `SetProject { stage }`, `null`
+clears them), so moves are undoable, merge per drag (merge key) and land in
+saves, diffs, merges and the agent's schema without anything of their own.
+
+* **Mix law** (`stage::mix`, one function used by arrange and the snapshot's
+  `stageMix`): from the distance r to the ears and the angle θ to the side of
+  the head (sin θ = right / r, front and back alike) – pan `0.8·sin θ` (replaces the track's pan), level `−20·0.7·log10(r/5)` dB (at most
+  +6 dB, from 0.5 m on), `far = 1 − e^(−(r−2)/18)` (plus 20 % of "behind"), and
+  the interaural delay `0.0875/343·(θ + sin θ)` (Woodworth). Not a full HRTF on
+  purpose: level, delay and the room's reverb carry the direction, and every
+  sound stays mono-compatible.
+* **Built on what's there:** `far` goes the way the instrument's own "Room"
+  control goes – the reverb send and the distance dulling of its effect chain
+  (combined as `1 − (1−a)(1−b)`), so a far player is darker and wetter like a
+  near one with much room. Audio clips get the send from `far` alone. Without a
+  stage (or with it off, or for a track without a place) everything is
+  bit-identical to before; `far` is quantized to 1/64 and part of the
+  pre-render key, so a note track is rendered anew only when its distance
+  changes by a step, not on every pixel of a drag.
+* **Delay between the ears** (`klang-engine`): `PlacedClip.itd` / `NoteClip.itd`
+  in frames (> 0: the left ear later), at most 1 ms. Clips read the later ear at
+  a whole-frame offset; live buses run each ear through a 256-frame ring with
+  fractional delay and a 30 ms glide, so dragging never clicks. Wire format:
+  7 fields per clip.
+* **UI** (`components/room.ts`, geometry in `roomgeo.ts`): Canvas 2D with its
+  own orbit camera and projection – spheres, one box, a textured face and lines
+  need no 3D library (nothing extra in either build). Painter's
+  order by depth; the score on the desk is an offscreen canvas mapped onto the
+  tilted face in small affine triangles. Drags send at most one command at a time
+  (the newest waits), the first makes the undo step, the rest merge.
+  `roomTarget(key)` tells tests where an object was drawn.
+* Tests: `stage.rs` (mix law), `klang-app` `room_tests` (rendered sound: right
+  louder, left later), `klang-engine` (clip and live ITD), `tests/unit/roomgeo.test.mjs`,
+  `tests/web/room.test.mjs`.
+
 ## Agent via MCP
 
 ```

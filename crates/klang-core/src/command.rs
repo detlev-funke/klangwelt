@@ -1,8 +1,13 @@
-use crate::model::{Clip, ClipSource, Id, Instrument, Note, Project, Track, TrackGroup, TrackKind, TrackView, TRACK_COLORS};
+use crate::model::{Clip, ClipSource, Id, Instrument, Note, Place, Project, Stage, Track, TrackGroup, TrackKind, TrackView, TRACK_COLORS};
 use crate::layers::ChordLayer;
 use klang_i18n::tr;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::fmt;
+
+/// A patch field that can also clear a value: missing = leave it, `null` = clear it.
+fn clearable<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(d).map(Some)
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum CoreError {
@@ -38,6 +43,9 @@ pub struct ProjectPatch {
     pub beats_per_bar: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub beat_unit: Option<u32>,
+    /// The room as a whole (listener, direction, on/off); `null` = no room.
+    #[serde(deserialize_with = "clearable", skip_serializing_if = "Option::is_none")]
+    pub stage: Option<Option<Stage>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -73,6 +81,9 @@ pub struct TrackPatch {
     /// Chord layer: what of the chords of which track it plays (`of` = 0: none).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub layer: Option<ChordLayer>,
+    /// Place in the room; `null` = not placed.
+    #[serde(deserialize_with = "clearable", skip_serializing_if = "Option::is_none")]
+    pub place: Option<Option<Place>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -150,6 +161,7 @@ impl ProjectPatch {
         if self.tempo_bpm.is_some() { f.push("tempo") }
         if self.beats_per_bar.is_some() { f.push("bpb") }
         if self.beat_unit.is_some() { f.push("unit") }
+        if self.stage.is_some() { f.push("stage") }
         f.join(",")
     }
 
@@ -158,6 +170,9 @@ impl ProjectPatch {
             if n.trim().is_empty() {
                 return invalid(tr!("The project name can't be empty"));
             }
+        }
+        if let Some(Some(s)) = &self.stage {
+            crate::stage::check_stage(s).map_err(CoreError::Invalid)?;
         }
         if let Some(t) = self.tempo_bpm {
             if !(20.0..=400.0).contains(&t) {
@@ -194,6 +209,7 @@ impl TrackPatch {
         if self.notes_height.is_some() { f.push("notesHeight") }
         if self.group.is_some() { f.push("group") }
         if self.layer.is_some() { f.push("layer") }
+        if self.place.is_some() { f.push("place") }
         f.join(",")
     }
 
@@ -245,6 +261,9 @@ impl TrackPatch {
         }
         if let Some(l) = &self.layer {
             l.check().map_err(CoreError::Invalid)?;
+        }
+        if let Some(Some(p)) = &self.place {
+            crate::stage::check_place(p).map_err(CoreError::Invalid)?;
         }
         Ok(())
     }
@@ -321,6 +340,7 @@ impl Command {
     pub fn label(&self) -> String {
         match self {
             Command::SetProject { patch } if patch.tempo_bpm.is_some() => tr!("Change tempo"),
+            Command::SetProject { patch } if patch.stage.is_some() => tr!("Change the room"),
             Command::SetProject { .. } => tr!("Change project"),
             Command::AddTrack { .. } => tr!("Add track"),
             Command::RemoveTrack { .. } => tr!("Delete track"),
@@ -335,6 +355,7 @@ impl Command {
                 else if patch.name.is_some() { tr!("Rename track") }
                 else if patch.group.is_some() { tr!("Change group") }
                 else if patch.layer.is_some() { tr!("Change the chord layer") }
+                else if patch.place.is_some() { tr!("Move in the room") }
                 else if patch.view.is_some() || patch.compact_height.is_some() || patch.notes_height.is_some() { tr!("Change view") }
                 else { tr!("Change track") }
             }
@@ -508,7 +529,7 @@ pub fn apply(project: &mut Project, cmd: Command) -> Result<Command, CoreError> 
         Command::SetProject { patch } => {
             patch.validate()?;
             let mut inv = ProjectPatch::default();
-            swap_fields!(project, patch, inv; name, tempo_bpm, beats_per_bar, beat_unit);
+            swap_fields!(project, patch, inv; name, tempo_bpm, beats_per_bar, beat_unit, stage);
             Ok(Command::SetProject { patch: inv })
         }
 
@@ -569,7 +590,7 @@ pub fn apply(project: &mut Project, cmd: Command) -> Result<Command, CoreError> 
             }
             let track = project.track_mut(track_id).ok_or(CoreError::TrackNotFound(track_id))?;
             let mut inv = TrackPatch::default();
-            swap_fields!(track, patch, inv; name, color, gain_db, pan, mute, solo, pitch_semitones, view, compact_height, notes_height, group);
+            swap_fields!(track, patch, inv; name, color, gain_db, pan, mute, solo, pitch_semitones, view, compact_height, notes_height, group, place);
             if let Some(v) = patch.instrument {
                 inv.instrument = Some(track.instrument.replace(v).unwrap_or_default());
             }

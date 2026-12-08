@@ -177,7 +177,7 @@ impl Engine {
 
     /// Like [`Engine::preview_send`], with a side signal for stereo width.
     pub fn preview_stereo(&self, data: Arc<[f32]>, side: Option<Arc<[f32]>>, gain: f32, send: f32) {
-        let clip = PlacedClip { start_frame: 0, data, side, gain_l: gain, gain_r: gain, send };
+        let clip = PlacedClip { start_frame: 0, data, side, gain_l: gain, gain_r: gain, send, itd: 0.0 };
         self.send(Control::Rt(RtMsg::Preview(Arc::new(Arrangement { clips: vec![clip], notes: Vec::new() }))));
     }
 

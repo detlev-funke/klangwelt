@@ -198,6 +198,17 @@ const STEPS: Step[] = [
     notes: [{ sel: "kw-panel[tab=fuge] .fg-subject", text: t("The subject: a note clip of 2–4 bars.") }],
   },
   {
+    panel: "raum",
+    target: panelArea("raum"),
+    prepare: () => select(null),
+    title: t("Room"),
+    text: t("The tracks as an orchestra in a hall, the listener's head on the conductor's podium. With room sound on, where a track sits decides how it sounds: left or right, near or far, dry or with reverb. Drag the players and the head; a click mutes a player and selects its track. The desk shows all tracks together as a score."),
+    notes: [
+      { sel: "kw-panel[tab=raum] .room-switch", text: t("Room sound on: the tracks take their seats.") },
+      { sel: "kw-panel[tab=raum] .room-cams", text: t("Views: over the shoulder, from the podium, from above.") },
+    ],
+  },
+  {
     panel: "harmonie",
     target: panelArea("harmonie"),
     prepare: () => seekBeats(4.5),

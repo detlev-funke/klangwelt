@@ -89,7 +89,9 @@ The prompts `zuhoeren` (listener) and `arbeiten` (worker) contain the ready-made
 Chat details: `chat_poll` reserves tasks for its client (\"claimed by …\"); without a `chat_reply` within leaseSeconds (default 60) \
 a task is offered again. `chat_peek` (sinceId) reads new messages without picking anything up. If the person writes \"stop\" \
 (or \"stop #3\"), every tool response carries `cancelRequested: [ids]` – stop working on those tasks and confirm with chat_reply.\n\
-Units: positions and lengths in beats, tempo in BPM, volume in dB (−60…+12), pan −1 (left) … +1 (right), pitch in semitones (−24…+24), MIDI notes 0–127 (60 = middle C).\n\
+Units: positions and lengths in beats, tempo in BPM, volume in dB (−60…+12), pan −1 (left) … +1 (right), pitch in semitones (−24…+24), MIDI notes 0–127 (60 = middle C); \
+places in the room in metres from the conductor's podium (x right, y up, z forward) – while the room is on (setProject stage), \
+a placed track's place sets its pan, its level by distance, its reverb and the time between the ears.\n\
 Workflow: first read `get_project` to learn the track and clip IDs (trackIds/fields read only a part; `revision` protects against \
 overwriting: execute with ifRevision fails if someone changed the project in the meantime). Make changes with `execute` \
 (several commands = one undo step). Create new tracks/clips with id 0 – the app assigns IDs; or give them a placeholder \
@@ -275,6 +277,8 @@ fn command_schema() -> Value {
         "params": { "type": "object", "properties": {
             "helligkeit": { "type": "number", "minimum": 0, "maximum": 1 }, "abklingen": { "type": "number", "minimum": 0, "maximum": 1 },
             "koerper": { "type": "number", "minimum": 0, "maximum": 1 }, "anschlag": { "type": "number", "minimum": 0, "maximum": 1 } } } } });
+    let place = json!({ "type": "object", "description": "metres: x right, y up from the floor (0–20), z forward into the orchestra (x, z within ±40)",
+        "properties": { "x": { "type": "number" }, "y": { "type": "number" }, "z": { "type": "number" } }, "required": ["x", "y", "z"] });
     let track_patch = json!({ "type": "object", "properties": {
         "name": { "type": "string" }, "color": { "type": "string" }, "gainDb": { "type": "number", "minimum": -60, "maximum": 12 },
         "pan": { "type": "number", "minimum": -1, "maximum": 1 }, "mute": { "type": "boolean" }, "solo": { "type": "boolean" },
@@ -282,7 +286,8 @@ fn command_schema() -> Value {
         "view": { "enum": ["compact", "notes"], "description": "Display: compact or note view (piano roll); no undo step" },
         "compactHeight": { "type": "number", "description": "Row height in compact view in pixels (0 = default, otherwise 40–1200); no undo step" },
         "notesHeight": { "type": "number", "description": "Row height in note view in pixels (0 = default, otherwise 40–1200); no undo step" },
-        "group": { "type": ["integer", "string"], "description": "Group of the track: its id or placeholder, 0 = no group" } } });
+        "group": { "type": ["integer", "string"], "description": "Group of the track: its id or placeholder, 0 = no group" },
+        "place": { "anyOf": [place, { "type": "null" }], "description": "Place in the room (metres from the conductor's podium; null = not placed: sounds with its pan as without a room)" } } });
     let group_patch = json!({ "type": "object", "properties": {
         "name": { "type": "string" }, "color": { "type": "string" }, "gainDb": { "type": "number", "minimum": -60, "maximum": 12, "description": "Added to the level of every track in the group" },
         "mute": { "type": "boolean" }, "solo": { "type": "boolean" }, "collapsed": { "type": "boolean", "description": "Folded in the track list; no undo step" } } });
@@ -296,7 +301,9 @@ fn command_schema() -> Value {
     json!({ "oneOf": [
         variant("setProject", json!({ "patch": { "type": "object", "properties": {
             "name": { "type": "string" }, "tempoBpm": { "type": "number", "minimum": 20, "maximum": 400 },
-            "beatsPerBar": { "type": "integer", "minimum": 1, "maximum": 32 }, "beatUnit": { "enum": [1, 2, 4, 8, 16, 32] } } } }), &["patch"]),
+            "beatsPerBar": { "type": "integer", "minimum": 1, "maximum": 32 }, "beatUnit": { "enum": [1, 2, 4, 8, 16, 32] },
+            "stage": { "type": ["object", "null"], "description": "The room (window Room): on = placed tracks sound from their place; the listener's head at listener (metres), looking along yaw (degrees clockwise from above, 0 = towards +z, the orchestra). null = no room",
+                "properties": { "on": { "type": "boolean" }, "listener": place, "yaw": { "type": "number" } } } } } }), &["patch"]),
         variant("addTrack", json!({ "track": { "type": "object", "description": "id 0 (or omitted) = new; kind 'audio' or 'instrument'; other fields as in setTrack, optional clips[]",
             "properties": { "id": id, "ref": reference, "name": { "type": "string" }, "kind": { "enum": ["audio", "instrument"] }, "clips": { "type": "array", "items": clip } },
             "required": ["name", "kind"] }, "index": { "type": "integer", "minimum": 0 } }), &["track"]),

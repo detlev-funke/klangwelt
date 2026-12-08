@@ -39,7 +39,7 @@ pub struct TrackDiff {
     pub change: TrackChange,
     /// The sound changed (instrument, pitch).
     pub sound: bool,
-    /// The mix changed (volume, pan, mute, solo, group).
+    /// The mix changed (volume, pan, mute, solo, group, place in the room).
     pub mix: bool,
     /// Name or color changed.
     pub meta: bool,
@@ -129,7 +129,7 @@ pub fn diff_track(a: Option<&Track>, b: Option<&Track>, bpm_a: f64, bpm_b: f64) 
                 track_id: b.id,
                 change: TrackChange::Changed,
                 sound: a.instrument != b.instrument || a.pitch_semitones != b.pitch_semitones || a.kind != b.kind,
-                mix: a.gain_db != b.gain_db || a.pan != b.pan || a.mute != b.mute || a.solo != b.solo || a.group != b.group,
+                mix: a.gain_db != b.gain_db || a.pan != b.pan || a.mute != b.mute || a.solo != b.solo || a.group != b.group || a.place != b.place,
                 meta: a.name != b.name || a.color != b.color,
                 ranges: merge_ranges(only_a.iter().chain(&only_b).map(Ev::range).collect()),
                 notes_added: only_b.iter().filter(|e| e.audio.is_none()).count() as u32,

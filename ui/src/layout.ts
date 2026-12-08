@@ -56,6 +56,10 @@ const PANELS: PanelDef[] = [
     place: { near: "clip", zone: "center" }, create: () => panel("fuge"),
   },
   {
+    id: "raum", title: t("Room"), icon: "room", closable: true, minWidth: 360, minHeight: 240,
+    place: { near: "klang", zone: "center" }, create: () => panel("raum"),
+  },
+  {
     id: "hilfe", title: t("Help"), icon: "help", closable: true, minWidth: 220, minHeight: 120, startClosed: true,
     float: (w, h) => ({ w: 340, h: 260, x: Math.max(0, w - 356), y: Math.max(0, h - 350) }),
     create: () => document.createElement("kw-help"),
@@ -66,7 +70,7 @@ const PANELS: PanelDef[] = [
 function defaults(): Layout {
   return {
     root: split("row", [
-      split("col", [stack(["spuren"]), stack(["clip", "analyse", "klang", "rhythmus", "song", "historie", "bibliothek", "fuge"])], [0.68, 0.32]),
+      split("col", [stack(["spuren"]), stack(["clip", "analyse", "klang", "rhythmus", "song", "historie", "bibliothek", "fuge", "raum"])], [0.68, 0.32]),
       split("col", [stack(["harmonie"]), stack(["agent"])], [0.6, 0.4]),
     ], [0.72, 0.28]),
     floats: [],

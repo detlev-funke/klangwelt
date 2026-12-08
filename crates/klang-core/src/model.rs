@@ -34,6 +34,10 @@ pub struct Project {
     /// shows where its first track is; its tracks follow each other.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<TrackGroup>,
+    /// The room: where the listener stands and whether the tracks' places shape
+    /// their sound (missing: never set up – the mix as without a room).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<Stage>,
     pub next_id: u64,
 }
 
@@ -46,8 +50,43 @@ impl Default for Project {
             beat_unit: 4,
             tracks: Vec::new(),
             groups: Vec::new(),
+            stage: None,
             next_id: 1,
         }
+    }
+}
+
+/// A point in the room in metres, seen from the conductor's podium (the origin):
+/// `x` to the right, `y` up from the floor, `z` forward into the orchestra.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Place {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+}
+
+impl Place {
+    pub const fn new(x: f32, y: f32, z: f32) -> Self {
+        Self { x, y, z }
+    }
+}
+
+/// The room: the listener – a head that hears with two ears like a stereo
+/// microphone – stands at `listener` and looks along `yaw`. While `on`, every
+/// placed track sounds from its place (see [`crate::stage`]).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Stage {
+    pub on: bool,
+    pub listener: Place,
+    /// Where the head looks, in degrees clockwise seen from above:
+    /// 0 = forward (+z, towards the orchestra), 90 = to the right (+x).
+    pub yaw: f32,
+}
+
+impl Default for Stage {
+    fn default() -> Self {
+        Self { on: true, listener: crate::stage::PODIUM_EARS, yaw: 0.0 }
     }
 }
 
@@ -234,6 +273,10 @@ pub struct Track {
     /// Group of the track (`Id(0)` = none).
     #[serde(skip_serializing_if = "is_none_id")]
     pub group: Id,
+    /// Where the track stands in the room (missing: not placed – it sounds
+    /// as without a room, with its pan).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place: Option<Place>,
     pub clips: Vec<Clip>,
 }
 
@@ -280,6 +323,7 @@ impl Default for Track {
             compact_height: 0.0,
             notes_height: 0.0,
             group: Id::NEW,
+            place: None,
             clips: Vec::new(),
         }
     }

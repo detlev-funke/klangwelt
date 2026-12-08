@@ -1095,7 +1095,12 @@ fn shaping_value(inst: Option<&Instrument>, key: &str) -> f32 {
 
 /// Share that the engine sends into the reverb (control "Room").
 pub fn reverb_send(inst: Option<&Instrument>) -> f32 {
-    shaping_value(inst, "raum") * 0.6
+    reverb_send_at(shaping_value(inst, "raum"))
+}
+
+/// Share into the reverb for a "Room" value (0 near … 1 far) – also the distance in the room.
+pub fn reverb_send_at(raum: f32) -> f32 {
+    raum.clamp(0.0, 1.0) * 0.6
 }
 
 /// The track's sound generator for the live mixer.
@@ -2065,7 +2070,7 @@ mod tests {
         ];
         let in_app = |mid: Vec<f32>, side: Option<Vec<f32>>, send: f32| -> (Vec<f32>, Vec<f32>) {
             let frames = mid.len() as u64;
-            let clip = klang_engine::PlacedClip { start_frame: 0, data: mid.into(), side: side.map(Into::into), gain_l: 1.0, gain_r: 1.0, send };
+            let clip = klang_engine::PlacedClip { start_frame: 0, data: mid.into(), side: side.map(Into::into), gain_l: 1.0, gain_r: 1.0, send, itd: 0.0 };
             klang_engine::render_offline(klang_engine::Arrangement { clips: vec![clip], notes: Vec::new() }, SR as u32, frames)
         };
         for (kind, name, shift) in list {
@@ -2310,7 +2315,7 @@ mod tests {
                     s.resize(n, 0.0);
                     s
                 });
-                let clip = klang_engine::PlacedClip { start_frame: 0, data: mid.into(), side: side.map(Into::into), gain_l: 1.0, gain_r: 1.0, send: reverb_send(Some(&inst)) };
+                let clip = klang_engine::PlacedClip { start_frame: 0, data: mid.into(), side: side.map(Into::into), gain_l: 1.0, gain_r: 1.0, send: reverb_send(Some(&inst)), itd: 0.0 };
                 let (a, b) = klang_engine::render_offline(klang_engine::Arrangement { clips: vec![clip], notes: Vec::new() }, SR as u32, n as u64);
                 l.extend(a);
                 r.extend(b);

@@ -160,6 +160,15 @@ const panelTopics: Record<string, HelpTopic> = {
     ],
     keys: [[t("Enter"), t("send")], [t("Shift + Enter"), t("new line")]],
   },
+  raum: {
+    title: t("\"Room\" window"),
+    text: [
+      t("The tracks as players of an orchestra in a hall, and the listener – a head with a stereo microphone at its ears – on the conductor's podium. With **room sound** on, where a track sits decides how it sounds: left or right by its angle to the head, quieter and with more reverb the farther away, and the ear turned away hears it a fraction of a millisecond later. The track's own pan then rests."),
+      t("**Drag** a player or the head to move it, **Shift+drag** changes its height; the knob in front of the head turns it. A **click** on a player mutes or unmutes its track and selects it – \"Edit\" opens its sound or clip. Tracks outside the room wait in the bar at the bottom: drag one into the room, or a player onto the bar to take it out."),
+      t("On the **desk** in front of the podium lie all tracks together as a score, with the playhead; a click on a row selects that track and moves the playhead there. Every move is one undo step, and the places are saved in the project."),
+    ],
+    keys: [[t("Drag"), t("move a player or the head")], [t("Shift + drag"), t("height")], [t("Click on a player"), t("mute / unmute and select")], [t("Drag the empty room"), t("turn the view")], [t("Right button or Shift on the empty room"), t("shift the view")], [t("Mouse wheel"), t("zoom")]],
+  },
   hilfe: {
     title: t("Help"),
     text: [t("Point at something with the mouse – this shows what it does. **F1** pins the text (lock icon); pressing F1 again on the same element releases it.")],
@@ -369,6 +378,14 @@ const ENTRIES: Entry[] = [
   { sel: ".analysis-mode", topic: { title: t("Analysis"), text: [t("One line: a melody with its dynamics, accents and articulation. Several voices: every voice of a choir, a piano or guitar with bass – Auto finds how many there are. The choice applies to the live view, the analysis and converting into notes.")] } },
   { sel: ".ctx-menu", topic: { title: t("Context menu"), text: [t("What you can do with the clicked item: quantize and transpose notes, convert a recording into a melody or rhythm track, delete the selected time range from all tracks. Esc or a click outside closes it.")] } },
 
+  // ------------------------------------------------ Room
+  { sel: "kw-panel[tab=raum] .room-switch", topic: { title: t("Room sound"), text: [t("On: the places in the room decide pan, level, reverb and the delay between the ears – the tracks' own pan rests. The first time, every track takes a seat like in an orchestra: recordings and plucked strings in front, winds and synths behind them, brass, bass and organ further back, drums at the very back."), t("Off: everything sounds as before; the places stay saved.")] } },
+  { sel: "kw-panel[tab=raum] .room-cams", topic: { title: t("View"), text: [t("Hall: over the conductor's shoulder. Podium: from the listener's head – the score on the desk in front, it turns along with the head. From above: like a seating plan. Dragging the empty room turns the view, the right button shifts it, the wheel zooms.")] } },
+  { sel: "kw-panel[tab=raum] .room-seat", topic: { title: t("Seat anew"), text: [t("Seats all tracks again like an orchestra, each in its row by instrument, from left to right in the order of the track list. One undo step.")] } },
+  { sel: "kw-panel[tab=raum] .room-edit", topic: { title: t("Edit"), text: [t("Opens the selected track for editing: the \"Sound\" window for instruments, the \"Clip\" window for recordings.")] } },
+  { sel: "kw-panel[tab=raum] .room-tray", topic: { title: t("Not in the room"), text: [t("Tracks without a place sound with their own pan. Drag one into the room, click it for a free seat in its row, or seat them all. A player dragged onto this bar leaves the room.")] } },
+  { sel: "kw-panel[tab=raum] .room-stage", topic: panelTopics.raum },
+
   // ------------------------------------------------ Agent
   { sel: ".chat-input", topic: { title: t("Task"), text: [t("Write what the agent should do – e.g. \"Make the kick deeper\" or \"Write a bassline for the selected bars\". Audible tracks and the selected time range are sent along automatically.")], keys: [[t("Enter"), t("send")], [t("Shift + Enter"), t("new line")]] } },
 
@@ -382,6 +399,7 @@ const ENTRIES: Entry[] = [
   { sel: "kw-panel[tab=historie]", topic: panelTopics.historie },
   { sel: "kw-panel[tab=bibliothek]", topic: panelTopics.bibliothek },
   { sel: "kw-panel[tab=fuge]", topic: panelTopics.fuge },
+  { sel: "kw-panel[tab=raum]", topic: panelTopics.raum },
   { sel: "kw-panel[tab=harmonie]", topic: panelTopics.harmonie },
   { sel: "kw-panel[tab=agent]", topic: panelTopics.agent },
   { sel: "main.workspace", topic: panelTopics.spuren },

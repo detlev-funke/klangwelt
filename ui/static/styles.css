@@ -1354,6 +1354,35 @@ a.set-option { color: var(--muted); text-decoration: none; }
 .hc-follow input { width: 13px; height: 13px; }
 .hc-mode.seg.mini { align-self: center; }
 
+/* Room window (components/room.ts): the hall on a canvas, the bar above it, overlays inside it */
+.room { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.room-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.room-bar .grow { flex: 1; }
+.room-bar .seg-btn { padding: 4px 10px; font-size: 12px; }
+.room-switch { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 9px 0 4px; border-radius: 13px; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.room-switch svg { width: 15px; height: 15px; }
+.room-switch .switch { position: relative; width: 26px; height: 14px; border-radius: 7px; background: #2a3140; transition: background .12s; }
+.room-switch .switch::after { content: ""; position: absolute; left: 2px; top: 2px; width: 10px; height: 10px; border-radius: 50%; background: #8a93a6; transition: transform .12s, background .12s; }
+.room-switch:hover { border-color: rgba(110, 231, 216, .45); }
+.room-switch.on { color: #d6fbf6; border-color: rgba(110, 231, 216, .6); background: rgba(110, 231, 216, .1); }
+.room-switch.on .switch { background: rgba(110, 231, 216, .5); }
+.room-switch.on .switch::after { transform: translateX(12px); background: #f0fffd; }
+.room-stage { position: relative; flex: 1; min-height: 120px; overflow: hidden; }
+.room-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+.room-info { position: absolute; left: 10px; right: 10px; bottom: 6px; font-size: 11.5px; color: var(--muted); pointer-events: none; text-shadow: 0 1px 2px #000; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.room-off { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 24px); display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 12px; border-radius: 9px; border: 1px solid var(--line-2); background: rgba(13, 15, 20, .88); font-size: 12px; color: var(--muted); }
+.room-off[hidden] { display: none; }
+.room-tray { position: absolute; left: 8px; right: 8px; bottom: 26px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 9px; border: 1px dashed var(--line-2); background: rgba(13, 15, 20, .82); font-size: 11.5px; color: var(--muted); }
+.room-tray[hidden] { display: none; }
+.room-tray .room-drop-hint { display: none; }
+.room-tray.dragging .room-drop-hint { display: inline; }
+.room-tray.dragging .room-tray-label, .room-tray.dragging .room-chips, .room-tray.dragging > .btn { display: none; }
+.room-tray.drop { border-color: var(--accent); color: var(--accent); background: rgba(255, 180, 84, .12); }
+.room-chips { display: contents; }
+.room-chip { display: inline-flex; align-items: center; gap: 5px; cursor: grab; touch-action: none; color: var(--text); }
+.room-chip .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.knob input:disabled { opacity: .55; cursor: default; }
+
 /* Help window (context help, F1 pins it) */
 kw-help { display: flex; flex-direction: column; height: 100%; min-height: 0; padding: var(--help-pad); gap: 6px; font-size: 12.5px; }
 .help-head { display: flex; align-items: center; gap: 7px; flex: none; }

@@ -311,7 +311,7 @@ impl Engine {
     }
 
     pub fn preview_stereo(&self, data: Arc<[f32]>, side: Option<Arc<[f32]>>, gain: f32, send: f32) {
-        let arr = Arrangement { clips: vec![PlacedClip { start_frame: 0, data, side, gain_l: gain, gain_r: gain, send }], notes: Vec::new() };
+        let arr = Arrangement { clips: vec![PlacedClip { start_frame: 0, data, side, gain_l: gain, gain_r: gain, send, itd: 0.0 }], notes: Vec::new() };
         let mut g = self.inner();
         g.stream = None;
         g.in_preview = g.send_clips(&self.port, Kind::Preview, &[], &arr);

@@ -227,6 +227,18 @@ pub struct Snapshot {
     redo_label: Option<String>,
     engine: EngineInfoDto,
     agent: AgentInfoDto,
+    /// What the room does to each placed track (only while the room is on).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    stage_mix: Vec<StageSeatDto>,
+}
+
+/// A track's sound from its place in the room (`klang_core::stage`).
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct StageSeatDto {
+    track_id: Id,
+    #[serde(flatten)]
+    mix: klang_core::StageMix,
 }
 
 #[derive(Serialize, Clone, Copy)]
@@ -570,6 +582,7 @@ impl AppState {
                 end_beats: SongEnd::of(&s.project).sound,
             },
             agent,
+            stage_mix: s.project.tracks.iter().filter_map(|t| Some(StageSeatDto { track_id: t.id, mix: s.project.stage_mix(t)? })).collect(),
         })
     }
 
@@ -1125,7 +1138,7 @@ impl AppState {
                 if clip.start_beats + length_beats + tail < from || clip.start_beats > to || notes.is_empty() {
                     continue;
                 }
-                let key = notes_key(track, notes, *length_beats, sr);
+                let key = notes_key(track, room_far(&project, track), notes, *length_beats, sr);
                 let pre = prerendered_key(&key, bpm);
                 if pool.prerendered.contains_key(&pre) {
                     continue;
@@ -1138,8 +1151,9 @@ impl AppState {
         }
         let (_, key, pre, track, clip) = best?;
         let ClipSource::Notes { length_beats, notes } = &clip.source else { return None };
-        let prepared = pool.live.entry(key).or_insert_with(|| Arc::new(live_notes(track, notes, *length_beats, sr))).clone();
-        Some((pre, NoteClip { track: track.id.0, start_beats: clip.start_beats, notes: prepared, gain_l: 1.0, gain_r: 1.0, send: 0.0 }, bpm))
+        let far = room_far(&project, track);
+        let prepared = pool.live.entry(key).or_insert_with(|| Arc::new(live_notes(track, far, notes, *length_beats, sr))).clone();
+        Some((pre, NoteClip { track: track.id.0, start_beats: clip.start_beats, notes: prepared, gain_l: 1.0, gain_r: 1.0, send: 0.0, itd: 0.0 }, bpm))
     }
 
     pub fn status(&self) -> StatusDto {
@@ -1482,15 +1496,28 @@ pub struct RecordResult {
 
 /// Key of a prepared note clip (notes, sound, pitch, length, output rate) –
 /// independent of the tempo: the mixer plays it live at any tempo.
-fn notes_key(track: &Track, notes: &[Note], length_beats: f64, out_sr: u32) -> String {
+fn notes_key(track: &Track, far: f32, notes: &[Note], length_beats: f64, out_sr: u32) -> String {
     let mut h = DefaultHasher::new();
     serde_json::to_string(notes).unwrap_or_default().hash(&mut h);
     serde_json::to_string(&track.instrument.as_ref()).unwrap_or_default().hash(&mut h);
-    format!("notes|{:x}|{:.3}|{out_sr}|{length_beats}", h.finish(), track.pitch_semitones)
+    let room = if far > 0.0 { format!("|far{far}") } else { String::new() };
+    format!("notes|{:x}|{:.3}|{out_sr}|{length_beats}{room}", h.finish(), track.pitch_semitones)
 }
 
-/// The notes of a clip for the live mixer (beats, pitch with the track's transposition).
-fn live_notes(track: &Track, notes: &[Note], length_beats: f64, out_sr: u32) -> LiveNotes {
+/// How far a track stands in the room (`StageMix::far`), in steps of 1/64 so that
+/// dragging prepares its clips anew only now and then; 0 without a room.
+fn room_far(project: &Project, track: &Track) -> f32 {
+    project.stage_mix(track).map_or(0.0, |m| (m.far * 64.0).round() / 64.0)
+}
+
+/// The track's "Room" control with its distance in the room: never nearer than set.
+fn with_room(raum: f32, far: f32) -> f32 {
+    if far > 0.0 { klang_core::stage::or(raum, far) } else { raum }
+}
+
+/// The notes of a clip for the live mixer (beats, pitch with the track's transposition);
+/// `far`: the distance in the room (see [`room_far`]), it dulls the sound like "Room".
+fn live_notes(track: &Track, far: f32, notes: &[Note], length_beats: f64, out_sr: u32) -> LiveNotes {
     let inst = track.instrument.as_ref();
     let shift = if sound::transposes(inst) { track.pitch_semitones } else { 0.0 };
     // drum kit: the track's pitch tunes every hit
@@ -1505,7 +1532,9 @@ fn live_notes(track: &Track, notes: &[Note], length_beats: f64, out_sr: u32) -> 
             ..LiveNote::new(n.start_beats, n.length_beats, n.pitch as f32 + shift, n.velocity as f32 / 127.0)
         })
         .collect();
-    LiveNotes::new(sound::patch(inst), sound::shaping_of(inst), &notes, length_beats, out_sr as f32)
+    let mut shaping = sound::shaping_of(inst);
+    shaping.raum = with_room(shaping.raum, far);
+    LiveNotes::new(sound::patch(inst), shaping, &notes, length_beats, out_sr as f32)
 }
 
 /// Key of a note clip rendered at `bpm` (see `AssetPool::prerendered`).
@@ -1681,14 +1710,23 @@ fn arrange(project: &Project, pool: &mut AssetPool, out_sr: u32) -> (Arrangement
     let mut notes = Vec::new();
 
     for track in project.audible_tracks() {
-        let gain = util::db_to_gain(project.track_gain_db(track));
-        let angle = (track.pan.clamp(-1.0, 1.0) + 1.0) * std::f32::consts::FRAC_PI_4;
+        // in the room: level, pan, distance and the time between the ears from its place
+        let room = project.stage_mix(track);
+        let far = room_far(project, track);
+        let gain = util::db_to_gain(project.track_gain_db(track) + room.map_or(0.0, |m| m.gain_db));
+        let pan = room.map_or(track.pan, |m| m.pan);
+        let angle = (pan.clamp(-1.0, 1.0) + 1.0) * std::f32::consts::FRAC_PI_4;
         let (gain_l, gain_r) = (
             gain * angle.cos() * std::f32::consts::SQRT_2,
             gain * angle.sin() * std::f32::consts::SQRT_2,
         );
+        let itd = room.map_or(0.0, |m| m.itd_secs * out_sr as f32);
 
-        let send = if track.instrument.is_some() { sound::reverb_send(track.instrument.as_ref()) } else { 0.0 };
+        let send = match track.instrument.as_ref() {
+            Some(inst) if far > 0.0 => sound::reverb_send_at(with_room(sound::shaping_of(Some(inst)).raum, far)),
+            Some(inst) => sound::reverb_send(Some(inst)),
+            None => 0.0,
+        };
         for clip in &track.clips {
             match &clip.source {
                 ClipSource::Audio { asset_id, source_bpm, warp, .. } => {
@@ -1711,11 +1749,13 @@ fn arrange(project: &Project, pool: &mut AssetPool, out_sr: u32) -> (Arrangement
                         side: None,
                         gain_l,
                         gain_r,
-                        send: 0.0,
+                        // a recording: reverb only from its distance in the room
+                        send: sound::reverb_send_at(far),
+                        itd,
                     });
                 }
                 ClipSource::Notes { length_beats, notes: list } => {
-                    let key = notes_key(track, list, *length_beats, out_sr);
+                    let key = notes_key(track, far, list, *length_beats, out_sr);
                     used.insert(key.clone());
                     // rendered because the live mixer couldn't keep up: plays like an audio clip
                     let pre = prerendered_key(&key, bpm);
@@ -1727,12 +1767,13 @@ fn arrange(project: &Project, pool: &mut AssetPool, out_sr: u32) -> (Arrangement
                             gain_l,
                             gain_r,
                             send,
+                            itd,
                         });
                         used.insert(pre);
                         continue;
                     }
-                    let prepared = pool.live.entry(key).or_insert_with(|| Arc::new(live_notes(track, list, *length_beats, out_sr))).clone();
-                    notes.push(NoteClip { track: track.id.0, start_beats: clip.start_beats, notes: prepared, gain_l, gain_r, send });
+                    let prepared = pool.live.entry(key).or_insert_with(|| Arc::new(live_notes(track, far, list, *length_beats, out_sr))).clone();
+                    notes.push(NoteClip { track: track.id.0, start_beats: clip.start_beats, notes: prepared, gain_l, gain_r, send, itd });
                 }
             }
         }
@@ -1740,6 +1781,108 @@ fn arrange(project: &Project, pool: &mut AssetPool, out_sr: u32) -> (Arrangement
     (Arrangement { clips, notes }, used)
 }
 
+
+#[cfg(test)]
+mod room_tests {
+    use super::*;
+    use klang_core::{Place, ProjectPatch, Stage};
+
+    const SR: u32 = 48_000;
+
+    /// A violin (pluck) with a few notes and a recording, each in its own track.
+    fn session() -> (Session, AssetPool, Id, Id) {
+        let mut s = Session::default();
+        let mut pool = AssetPool::default();
+        let notes: Vec<Note> = [(0.0, 60), (1.0, 64), (2.0, 67)].iter().map(|&(t, p)| Note::new(p, t, 1.0, 100)).collect();
+        let mut violin = Track::new(Id::NEW, "Violin", TrackKind::Instrument);
+        violin.clips.push(Clip { id: Id::NEW, name: "A".into(), start_beats: 0.0, source: ClipSource::Notes { length_beats: 4.0, notes } });
+        s.execute(Command::AddTrack { track: violin, index: None }, false).unwrap();
+        let samples: Vec<f32> = (0..SR as usize).map(|i| (i as f32 * 0.05).sin() * 0.3).collect();
+        pool.assets.insert("voice".into(), Asset { name: "voice".into(), samples: samples.into(), sample_rate: SR });
+        let mut voice = Track::new(Id::NEW, "Voice", TrackKind::Audio);
+        voice.clips.push(Clip { id: Id::NEW, name: "V".into(), start_beats: 0.0, source: ClipSource::Audio { asset_id: "voice".into(), source_bpm: 120.0, warp: false, duration_secs: 1.0 } });
+        s.execute(Command::AddTrack { track: voice, index: None }, false).unwrap();
+        let (a, b) = (s.project.tracks[0].id, s.project.tracks[1].id);
+        (s, pool, a, b)
+    }
+
+    fn place(s: &mut Session, id: Id, x: f32, z: f32) {
+        s.execute(Command::SetTrack { track_id: id, patch: TrackPatch { place: Some(Some(Place::new(x, 1.7, z))), ..Default::default() } }, false).unwrap();
+    }
+
+    fn stage(s: &mut Session, on: bool) {
+        s.execute(Command::SetProject { patch: ProjectPatch { stage: Some(Some(Stage { on, ..Stage::default() })), ..Default::default() } }, false).unwrap();
+    }
+
+    fn levels(a: &Arrangement) -> ((f32, f32, f32, f32), (f32, f32, f32, f32)) {
+        let n = &a.notes[0];
+        let c = &a.clips[0];
+        ((n.gain_l, n.gain_r, n.send, n.itd), (c.gain_l, c.gain_r, c.send, c.itd))
+    }
+
+    #[test]
+    fn without_a_room_or_with_it_switched_off_the_mix_stays_as_it_was() {
+        let (mut s, mut pool, violin, voice) = session();
+        let before = arrange(&s.project, &mut pool, SR).0;
+        let ((l, r, send, itd), (cl, cr, csend, citd)) = levels(&before);
+        assert!([l, r, cl, cr].iter().all(|g| (g - 1.0).abs() < 1e-6), "in the middle at 0 dB");
+        assert_eq!((itd, csend, citd), (0.0, 0.0, 0.0), "no time between the ears, no reverb for a recording");
+        assert_eq!(send, sound::reverb_send(s.project.tracks[0].instrument.as_ref()));
+        place(&mut s, violin, 6.0, 2.0);
+        place(&mut s, voice, -3.0, 9.0);
+        stage(&mut s, false);
+        let off = arrange(&s.project, &mut pool, SR).0;
+        assert_eq!(levels(&off), levels(&before), "places only count while the room is on");
+        assert_eq!(off.notes[0].notes.shaping, before.notes[0].notes.shaping);
+    }
+
+    #[test]
+    fn a_place_to_the_right_and_far_away_sounds_right_later_left_quieter_and_more_distant() {
+        let (mut s, mut pool, violin, voice) = session();
+        let near = arrange(&s.project, &mut pool, SR).0;
+        stage(&mut s, true);
+        // the violin to the right of the head, the voice far ahead on the left
+        place(&mut s, violin, 5.0, 0.0);
+        place(&mut s, voice, -6.0, 24.0);
+        let a = arrange(&s.project, &mut pool, SR).0;
+        let ((l, r, send, itd), (cl, cr, csend, citd)) = levels(&a);
+        assert!(r > 2.0 * l, "right of the head: louder right ({l} / {r})");
+        let expect_itd = klang_core::stage::mix(&Stage::default(), Place::new(5.0, 1.7, 0.0)).itd_secs * SR as f32;
+        assert!((itd - expect_itd).abs() < 1e-3 && (30.0..33.0).contains(&itd), "the left ear hears ~31 frames later: {itd}");
+        assert!(cl > cr && citd < 0.0, "the voice is on the left");
+        assert!(cl.hypot(cr) < 0.6 * l.hypot(r), "25 m away is quieter than 5 m");
+        assert!(csend > 0.2, "far away: reverb ({csend})");
+        assert!(send >= near.notes[0].send, "never less reverb than the instrument's own");
+        // the voice's place dulls nothing (a recording has no sound shaping), the far violin would
+        place(&mut s, violin, 0.0, 30.0);
+        let far = arrange(&s.project, &mut pool, SR).0;
+        assert!(far.notes[0].notes.shaping.raum > near.notes[0].notes.shaping.raum + 0.3, "farther: the distance control of the shaping chain");
+        assert!(far.notes[0].send > send);
+        // the snapshot tells the window what the room does
+        let st = AppState::without_audio();
+        *lock(&st.session).unwrap() = s;
+        let snap = serde_json::to_value(st.snapshot().unwrap()).unwrap();
+        let seats = snap["stageMix"].as_array().expect("stageMix while the room is on");
+        assert_eq!(seats.len(), 2);
+        assert_eq!(seats[0]["trackId"], violin.0);
+        assert!(seats[1]["pan"].as_f64().unwrap() < 0.0 && seats[1]["gainDb"].as_f64().unwrap() < -5.0, "{seats:?}");
+    }
+
+    #[test]
+    fn the_rendered_sound_comes_from_the_right_and_reaches_the_left_ear_later() {
+        let (mut s, mut pool, violin, voice) = session();
+        s.execute(Command::RemoveTrack { track_id: voice }, false).unwrap();
+        stage(&mut s, true);
+        place(&mut s, violin, 3.0, 3.0);
+        let (l, r) = klang_engine::render_offline(arrange(&s.project, &mut pool, SR).0, SR, SR as u64);
+        let energy = |x: &[f32]| x.iter().map(|v| v * v).sum::<f32>();
+        assert!(energy(&r) > 2.0 * energy(&l), "louder on the right");
+        let first = |x: &[f32]| x.iter().position(|v| v.abs() > 1e-4).unwrap();
+        let late = first(&l) as i64 - first(&r) as i64;
+        let itd = klang_core::stage::mix(&Stage::default(), Place::new(3.0, 1.7, 3.0)).itd_secs * SR as f32;
+        assert!((late - itd.round() as i64).abs() <= 1, "the left ear {late} frames later, expected {itd}");
+    }
+}
 
 #[cfg(test)]
 mod tempo_tests {

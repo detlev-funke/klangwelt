@@ -163,6 +163,7 @@ fn same_settings(a: Option<&Track>, b: Option<&Track>) -> bool {
                 && a.mute == b.mute
                 && a.solo == b.solo
                 && a.group == b.group
+                && a.place == b.place
                 && a.pitch_semitones == b.pitch_semitones
                 && a.instrument == b.instrument
                 && a.layer == b.layer
@@ -368,6 +369,12 @@ fn build(v: &Versions, plan: &MergePlan, choices: &Choices) -> Project {
     let ps = choices.project.unwrap_or_else(|| pick(&plan.project_by, plan.project_conflict, plan.target));
     let pp = v.project(ps);
     (out.tempo_bpm, out.beats_per_bar, out.beat_unit) = (pp.tempo_bpm, pp.beats_per_bar, pp.beat_unit);
+    // the room (listener, on/off): the target's – unless only another variant changed it
+    if target.stage == v.origin.stage {
+        if let Some((_, p)) = v.variants.iter().find(|(_, p)| p.stage != v.origin.stage) {
+            out.stage = p.stage;
+        }
+    }
 
     let lanes = lanes(v);
     let mut built: BTreeMap<String, Track> = BTreeMap::new();
@@ -474,6 +481,9 @@ pub fn commands_between(from: &Project, to: &Project) -> Vec<Command> {
     }
     if from.beat_unit != to.beat_unit {
         patch.beat_unit = Some(to.beat_unit);
+    }
+    if from.stage != to.stage {
+        patch.stage = Some(to.stage);
     }
     if patch != ProjectPatch::default() {
         cmds.push(Command::SetProject { patch });

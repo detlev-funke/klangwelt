@@ -286,6 +286,8 @@ export interface Track {
   layer?: ChordLayer;
   /** Group of the track (missing or 0 = none). */
   group?: Id;
+  /** Place in the room (missing or null: not placed – it sounds with its pan). */
+  place?: Place | null;
   clips: Clip[];
 }
 
@@ -309,7 +311,42 @@ export interface Project {
   tracks: Track[];
   /** Missing when the project has none. */
   groups?: TrackGroup[];
+  /** The room (missing: never set up). */
+  stage?: Stage | null;
   nextId: number;
+}
+
+/** A point in the room in metres from the conductor's podium: x right, y up, z forward into the orchestra. */
+export interface Place {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** The room: the listener's head (a stereo microphone with two ears) and where it looks. */
+export interface Stage {
+  /** Placed tracks sound from their place. */
+  on: boolean;
+  listener: Place;
+  /** Degrees clockwise seen from above: 0 = towards the orchestra (+z), 90 = to the right. */
+  yaw: number;
+}
+
+/** What the room does to a placed track (klang_core::stage), while it is on. */
+export interface StageSeat {
+  trackId: Id;
+  /** Level change by distance (dB). */
+  gainDb: number;
+  /** −1 … +1, instead of the track's pan. */
+  pan: number;
+  /** 0 near … 1 far: reverb and distance. */
+  far: number;
+  /** Time between the ears (s): > 0 the left ear hears later. */
+  itdSecs: number;
+  /** Metres to the head. */
+  distance: number;
+  /** Degrees from the head: 0 ahead, 90 right, ±180 behind. */
+  azimuth: number;
 }
 
 export interface EngineInfo {
@@ -367,6 +404,8 @@ export interface Snapshot {
   redoLabel: string | null;
   engine: EngineInfo;
   agent: AgentInfo;
+  /** The room's effect on each placed track (only while the room is on). */
+  stageMix?: StageSeat[];
 }
 
 // ---------------------------------------------------------------- Change history
@@ -1341,7 +1380,11 @@ export interface QuantizeResult {
   changed: boolean;
 }
 
-export interface ProjectPatch { name?: string; tempoBpm?: number; beatsPerBar?: number; beatUnit?: number }
+export interface ProjectPatch {
+  name?: string; tempoBpm?: number; beatsPerBar?: number; beatUnit?: number;
+  /** The room as a whole; null = no room. */
+  stage?: Stage | null;
+}
 export interface TrackPatch {
   name?: string; color?: string; gainDb?: number; pan?: number; mute?: boolean; solo?: boolean;
   pitchSemitones?: number; instrument?: Instrument; view?: TrackView; compactHeight?: number; notesHeight?: number;
@@ -1349,6 +1392,8 @@ export interface TrackPatch {
   layer?: ChordLayer;
   /** 0 = no group. */
   group?: Id;
+  /** Place in the room; null = not placed. */
+  place?: Place | null;
 }
 export interface GroupPatch { name?: string; color?: string; gainDb?: number; mute?: boolean; solo?: boolean; collapsed?: boolean }
 export interface ClipPatch { name?: string; startBeats?: number; sourceBpm?: number; warp?: boolean }

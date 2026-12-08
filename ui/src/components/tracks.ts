@@ -542,8 +542,12 @@ class TrackRow {
     this.#solo.classList.toggle("on", track.solo);
     setRange(this.#gain, track.gainDb);
     this.#gainVal.textContent = `${track.gainDb > 0 ? "+" : ""}${track.gainDb.toFixed(1)} dB`;
-    setRange(this.#pan, track.pan);
-    this.#panVal.textContent = panText(track.pan);
+    // with room sound the track's place decides its pan (components/room.ts): shown, not set here
+    const seat = snapshot.peek()?.stageMix?.find((s) => s.trackId === track.id);
+    setRange(this.#pan, seat ? seat.pan : track.pan);
+    this.#pan.disabled = !!seat;
+    this.#pan.title = seat ? t("Pan: set by the track's place in the room (Room window)") : t("Pan: left ↔ right – double-click: center");
+    this.#panVal.textContent = panText(seat ? seat.pan : track.pan);
     const st = Math.round(track.pitchSemitones);
     this.#pitchVal.textContent = st === 0 ? "±0" : `${st > 0 ? "+" : ""}${st}`;
   }

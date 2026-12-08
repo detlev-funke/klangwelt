@@ -693,6 +693,38 @@ const SHOTS = {
     },
   },
 
+  /** The Room window: a small orchestra seated around the podium, the score on the desk, the viola selected. */
+  "room-window": {
+    async run(app) {
+      await viewport(app, 1250, 800);
+      await app.eval(async () => {
+        await T.st.act(T.backend.projectNew());
+        const parts = [
+          ["Violin", "pluck", 76, "#f472b6"], ["Viola", "pluck", 64, "#a78bfa"], ["Harpsichord", "harpsichord", 60, "#facc15"],
+          ["Flute", "woodwind", 79, "#6ee7d8"], ["Clarinet", "woodwind", 67, "#4ade80"], ["Horn", "brass", 55, "#fb923c"],
+          ["Bass", "bass", 40, "#60a5fa"], ["Timpani", "drums", 36, "#f87171"],
+        ];
+        for (const [name, kind, base, color] of parts) {
+          const notes = Array.from({ length: 12 }, (_, i) => ({ pitch: base + [0, 2, 4, 5, 7, 5, 4, 2][i % 8], startBeats: i * 1.25, lengthBeats: 1, velocity: 90 }));
+          const clip = { id: 0, name, startBeats: 0, source: { type: "notes", lengthBeats: 16, notes } };
+          await T.st.run({ type: "addTrack", track: { id: 0, name, kind: "instrument", color, view: "compact", instrument: { kind, preset: "standard", params: {} }, clips: [clip] } });
+        }
+        T.st.showPanel("raum");
+      });
+      await app.waitFor(() => T.st.visiblePanels.peek().has("raum"), { what: "Room window" });
+      await windowSize(app, "kw-panel[tab=raum]", { height: 520 });
+      await app.clickOn("kw-panel[tab=raum] .room-switch");
+      await app.waitFor(() => T.st.snapshot.peek().project.stage?.on, { what: "room sound on" });
+      await app.eval(async () => {
+        const tracks = T.st.snapshot.peek().project.tracks;
+        T.st.selection.value = { trackId: tracks[1].id, clipId: null };
+        (await import("./actions.js")).seekBeats(6);
+      });
+      await sleep(800);
+      await shoot(app, "room-window", await box(app, [".dk-stack:has(kw-panel[tab=raum])"]));
+    },
+  },
+
   /** What's new (gear menu → What's new), at the top. */
   "whats-new": {
     async run(app) {

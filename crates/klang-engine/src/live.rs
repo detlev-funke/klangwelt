@@ -13,7 +13,7 @@
 //!   chains); a finished voice hands its clip back through the garbage
 //!   channel, so nothing is freed in the mixer either.
 
-use crate::{Garbage, NoteClip, MAX_BLOCK};
+use crate::{Garbage, NoteClip, MAX_BLOCK, MAX_ITD_FRAMES};
 use klang_dsp::live::{arena_len, FxChain, LiveNotes, Voice};
 use rtrb::Producer;
 use std::sync::Arc;
@@ -28,6 +28,10 @@ const MAX_BUSES: usize = 128;
 pub(crate) const RELEASED: u32 = u32::MAX;
 /// A voice picked up in the middle fades in over this time.
 const PICKUP_FADE_SECS: f32 = 0.004;
+/// Last output of a chain per ear (frames, a power of two above [`MAX_ITD_FRAMES`]).
+const EAR_RING: usize = 256;
+/// A chain glides to a new time between the ears in about this time (seconds).
+const ITD_GLIDE_SECS: f32 = 0.03;
 /// After its last voice a chain keeps running this long (delay lines and filters ring out).
 const BUS_TAIL_SECS: f32 = 0.1;
 
@@ -97,16 +101,19 @@ struct Bus {
     voices: usize,
     /// Samples the chain still runs after its last voice.
     tail: usize,
-    /// Left, right, reverb: current and target level (smoothed).
-    gain: [f32; 3],
-    target: [f32; 3],
+    /// Left, right, reverb, time between the ears (frames): current and target (smoothed).
+    gain: [f32; 4],
+    target: [f32; 4],
     /// Block in which a voice last started (to reuse the longest unused chain).
     last_used: u64,
     /// Since this sample the chain rests (no voice, rung out); when it
     /// continues, it catches up on the pause.
     paused_at: Option<u64>,
     /// New target level from this sample of the block on.
-    retarget: Option<(usize, [f32; 3])>,
+    retarget: Option<(usize, [f32; 4])>,
+    /// The chain's last output per ear (ring of [`EAR_RING`] frames, next write at `ear_pos`).
+    ears: [Box<[f32]>; 2],
+    ear_pos: usize,
 }
 
 pub(crate) struct Live {
@@ -118,13 +125,29 @@ pub(crate) struct Live {
     scratch: Box<[f32]>,
     pickup_len: u32,
     bus_tail: usize,
-    /// Smoothing of the track levels per sample.
+    /// Smoothing of the track levels per sample …
     glide: f32,
+    /// … and of the time between the ears.
+    itd_glide: f32,
     /// Fade-out per sample of a released voice.
     step: f32,
     blocks: u64,
     /// Samples rendered so far.
     clock: u64,
+}
+
+/// What an ear hears `delay` frames (fractional, linearly between two) before the
+/// newest frame `w` of its ring.
+#[inline]
+fn heard(ring: &[f32], w: usize, delay: f32) -> f32 {
+    let k = delay as usize;
+    let frac = delay - k as f32;
+    let a = ring[(w + EAR_RING - k) % EAR_RING];
+    if frac == 0.0 {
+        return a;
+    }
+    let b = ring[(w + EAR_RING - k - 1) % EAR_RING];
+    a + (b - a) * frac
 }
 
 /// First sample of a position in beats.
@@ -150,17 +173,20 @@ impl Live {
                     input: vec![-0.0f32; MAX_BLOCK].into_boxed_slice(),
                     voices: 0,
                     tail: 0,
-                    gain: [0.0; 3],
-                    target: [0.0; 3],
+                    gain: [0.0; 4],
+                    target: [0.0; 4],
                     last_used: 0,
                     paused_at: None,
                     retarget: None,
+                    ears: [vec![-0.0f32; EAR_RING].into_boxed_slice(), vec![-0.0f32; EAR_RING].into_boxed_slice()],
+                    ear_pos: 0,
                 })
                 .collect(),
             scratch: vec![-0.0f32; MAX_BLOCK].into_boxed_slice(),
             pickup_len: ((PICKUP_FADE_SECS * sr) as u32).max(1),
             bus_tail: (BUS_TAIL_SECS * sr) as usize,
             glide: 1.0 - (-1.0 / (0.005 * sr)).exp(),
+            itd_glide: 1.0 - (-1.0 / (ITD_GLIDE_SECS * sr)).exp(),
             step: fade_step,
             blocks: 0,
             clock: 0,
@@ -267,7 +293,8 @@ impl Live {
             b.fx.skip(self.clock.saturating_sub(p) as usize);
         }
         b.fx.set(&data.shaping);
-        let target = [clip.gain_l, clip.gain_r, clip.send];
+        let itd = if clip.itd.is_finite() { clip.itd.clamp(-MAX_ITD_FRAMES, MAX_ITD_FRAMES) } else { 0.0 };
+        let target = [clip.gain_l, clip.gain_r, clip.send, itd];
         if b.voices == 0 && b.tail == 0 {
             // a resting chain takes the level at once (nothing sounds through it yet)
             (b.gain, b.target, b.retarget) = (target, target, None);
@@ -306,6 +333,9 @@ impl Live {
         bus.fx.reset(self.clock);
         bus.track = Some(track);
         bus.paused_at = None;
+        for e in &mut bus.ears {
+            e.fill(0.0);
+        }
         Some(b)
     }
 
@@ -413,7 +443,7 @@ impl Live {
             }
         }
         let (ml, mr, ms) = mix;
-        let glide = self.glide;
+        let (glide, itd_glide) = (self.glide, self.itd_glide);
         for b in self.buses.iter_mut().filter(|b| b.voices > 0 || b.tail > 0) {
             for i in 0..n {
                 if let Some((at, t)) = b.retarget {
@@ -422,12 +452,21 @@ impl Live {
                     }
                 }
                 let (m, d) = b.fx.process(b.input[i]);
-                for (c, t) in b.gain.iter_mut().zip(&b.target) {
+                for (c, t) in b.gain[..3].iter_mut().zip(&b.target[..3]) {
                     *c += (t - *c) * glide;
                 }
-                let [gl, gr, gs] = b.gain;
-                ml[i] += (m + d) * gl;
-                mr[i] += (m - d) * gr;
+                let it = b.target[3];
+                b.gain[3] = if (it - b.gain[3]).abs() < 1e-3 { it } else { b.gain[3] + (it - b.gain[3]) * itd_glide };
+                let [gl, gr, gs, itd] = b.gain;
+                // the ear farther away hears the chain later (always written, so a new delay finds the past)
+                let (l, r) = (m + d, m - d);
+                let w = b.ear_pos;
+                b.ears[0][w] = l;
+                b.ears[1][w] = r;
+                b.ear_pos = (w + 1) % EAR_RING;
+                let (l, r) = if itd == 0.0 { (l, r) } else { (heard(&b.ears[0], w, itd.max(0.0)), heard(&b.ears[1], w, (-itd).max(0.0))) };
+                ml[i] += l * gl;
+                mr[i] += r * gr;
                 ms[i] += m * gs * 0.5 * (gl + gr);
             }
             if b.voices == 0 {

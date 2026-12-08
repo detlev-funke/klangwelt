@@ -64,6 +64,10 @@ pub struct PlacedClip {
     pub gain_r: f32,
     /// Share that goes into the reverb (room), 0…1.
     pub send: f32,
+    /// Time between the ears in frames (rounded here): > 0 the left channel
+    /// sounds this much later – the clip stands to the right of the listener –,
+    /// < 0 the right one. See `klang_core::stage`.
+    pub itd: f32,
 }
 
 /// A note clip, played live: instrument and notes in beats – nothing is
@@ -77,6 +81,25 @@ pub struct NoteClip {
     pub gain_r: f32,
     /// Share that goes into the reverb (room), 0…1.
     pub send: f32,
+    /// Time between the ears in frames, as for [`PlacedClip::itd`]: the track's
+    /// chain glides to it (a moving track shifts its pitch a hair, as in a room).
+    pub itd: f32,
+}
+
+/// Longest time between the ears the mixer delays (seconds) – a head is
+/// 0.66 ms wide for sound; more would be an echo.
+pub const MAX_ITD_SECS: f32 = 0.001;
+/// … in frames at most (1 ms at 192 kHz, with room for interpolating).
+pub(crate) const MAX_ITD_FRAMES: f32 = 200.0;
+
+/// Delay of the left and the right channel in whole frames for a time between
+/// the ears (`itd`, frames, see [`PlacedClip::itd`]).
+fn itd_frames(itd: f32) -> (u64, u64) {
+    if !itd.is_finite() {
+        return (0, 0);
+    }
+    let f = itd.round().clamp(-MAX_ITD_FRAMES, MAX_ITD_FRAMES);
+    (f.max(0.0) as u64, (-f).max(0.0) as u64)
 }
 
 #[derive(Default)]
@@ -148,7 +171,7 @@ impl PreviewStream {
             clips: self
                 .clips
                 .iter()
-                .map(|c| PlacedClip { start_frame: c.start_frame, data: c.data.clone(), side: c.side.clone(), gain_l: c.gain_l, gain_r: c.gain_r, send: c.send })
+                .map(|c| PlacedClip { start_frame: c.start_frame, data: c.data.clone(), side: c.side.clone(), gain_l: c.gain_l, gain_r: c.gain_r, send: c.send, itd: c.itd })
                 .collect(),
             notes: Vec::new(),
         }
@@ -636,19 +659,38 @@ impl Renderer {
         for clip in arr.clips.iter() {
             let cs = clip.start_frame;
             let ce = cs + clip.data.len() as u64;
-            if ce <= pos || cs >= block_end {
+            // the ear farther away hears the clip later (and that much longer)
+            let (dl, dr) = itd_frames(clip.itd);
+            if ce + dl.max(dr) <= pos || cs >= block_end {
                 continue;
             }
             // reverb share with the track's average volume
             let to_send = clip.send * 0.5 * (clip.gain_l + clip.gain_r);
-            for f in pos.max(cs)..block_end.min(ce) {
-                let j = (f - cs) as usize;
-                let s = clip.data[j];
-                let d = clip.side.as_ref().and_then(|x| x.get(j)).copied().unwrap_or(0.0);
+            let side = |j: usize| clip.side.as_ref().and_then(|x| x.get(j)).copied().unwrap_or(0.0);
+            if dl == 0 && dr == 0 {
+                for f in pos.max(cs)..block_end.min(ce) {
+                    let j = (f - cs) as usize;
+                    let (s, d) = (clip.data[j], side(j));
+                    let i = (f - pos) as usize;
+                    mix_l[i] += (s + d) * clip.gain_l;
+                    mix_r[i] += (s - d) * clip.gain_r;
+                    send[i] += s * to_send;
+                }
+                continue;
+            }
+            for f in pos.max(cs)..block_end.min(ce + dl.max(dr)) {
                 let i = (f - pos) as usize;
-                mix_l[i] += (s + d) * clip.gain_l;
-                mix_r[i] += (s - d) * clip.gain_r;
-                send[i] += s * to_send;
+                if f >= cs + dl && f < ce + dl {
+                    let j = (f - cs - dl) as usize;
+                    mix_l[i] += (clip.data[j] + side(j)) * clip.gain_l;
+                }
+                if f >= cs + dr && f < ce + dr {
+                    let j = (f - cs - dr) as usize;
+                    mix_r[i] += (clip.data[j] - side(j)) * clip.gain_r;
+                }
+                if f < ce {
+                    send[i] += clip.data[(f - cs) as usize] * to_send;
+                }
             }
         }
     }
@@ -911,7 +953,7 @@ impl StepRender {
     /// `clip` from its start at `bpm` (its position, level and reverb do not
     /// matter: they belong to the clip that plays the result).
     pub fn new(clip: NoteClip, bpm: f64, sample_rate: u32) -> Self {
-        let clip = NoteClip { start_beats: 0.0, gain_l: 1.0, gain_r: 1.0, send: 0.0, ..clip };
+        let clip = NoteClip { start_beats: 0.0, gain_l: 1.0, gain_r: 1.0, send: 0.0, itd: 0.0, ..clip };
         let frames = clip.notes.patch.buffer_len((clip.notes.len_beats * 60.0 / bpm) as f32, sample_rate as f32);
         let (mut r, garbage) = offline_renderer(Arrangement { clips: Vec::new(), notes: vec![clip] }, sample_rate, true);
         r.bpm = bpm;
@@ -1090,7 +1132,7 @@ mod tests {
     fn mixer_plays_like_the_device_renderer() {
         let mut m = Mixer::new(48_000.0, 2);
         let data: Arc<[f32]> = vec![0.5f32; 100].into();
-        m.send(arrangement_msg(Arrangement { notes: Vec::new(), clips: vec![PlacedClip { start_frame: 10, data, side: None, gain_l: 1.0, gain_r: 0.5, send: 0.0 }] }));
+        m.send(arrangement_msg(Arrangement { notes: Vec::new(), clips: vec![PlacedClip { start_frame: 10, data, side: None, gain_l: 1.0, gain_r: 0.5, send: 0.0, itd: 0.0 }] }));
         m.send(RtMsg::Play);
         let mut out = vec![0f32; 2 * 64];
         m.process(&mut out);
@@ -1164,7 +1206,7 @@ mod tests {
     /// A sine (frequency, phase, amplitude) as a clip from frame 0.
     fn sine(len: usize, freq: f32, phase: f32, amp: f32) -> Arrangement {
         let data: Arc<[f32]> = (0..len).map(|i| amp * (std::f32::consts::TAU * freq * i as f32 / SR + phase).sin()).collect::<Vec<f32>>().into();
-        Arrangement { notes: Vec::new(), clips: vec![PlacedClip { start_frame: 0, data, side: None, gain_l: 1.0, gain_r: 1.0, send: 0.0 }] }
+        Arrangement { notes: Vec::new(), clips: vec![PlacedClip { start_frame: 0, data, side: None, gain_l: 1.0, gain_r: 1.0, send: 0.0, itd: 0.0 }] }
     }
 
     /// Value of the sine at frame `f` (as in [`sine`]).
@@ -1333,7 +1375,7 @@ mod tests {
     fn mixes_clips_at_their_position() {
         let (mut r, mut tx, mut grx) = renderer();
         let data: Arc<[f32]> = vec![0.5f32; 100].into();
-        let arr = Arrangement { notes: Vec::new(), clips: vec![PlacedClip { start_frame: 10, data, side: None, gain_l: 1.0, gain_r: 0.5, send: 0.0 }] };
+        let arr = Arrangement { notes: Vec::new(), clips: vec![PlacedClip { start_frame: 10, data, side: None, gain_l: 1.0, gain_r: 0.5, send: 0.0, itd: 0.0 }] };
         let _ = tx.push(arrangement_msg(arr));
         let _ = tx.push(RtMsg::Play);
         let mut out = vec![0f32; 2 * 64];
@@ -1347,11 +1389,42 @@ mod tests {
     }
 
     #[test]
+    fn the_ear_farther_away_hears_a_clip_later() {
+        // a click to the right: the left channel hears it 12 frames later, the reverb not at all later
+        let mut data = vec![0f32; 40];
+        data[0] = 0.5;
+        let at = |x: &[f32]| x[..64].iter().position(|v| *v != 0.0);
+        for (itd, late_l, late_r, send) in [(12.0f32, 12, 0, 0.0), (-7.4, 0, 7, 0.0), (0.2, 0, 0, 0.0), (12.0, 12, 0, 0.3)] {
+            let (mut r, mut tx, _g) = renderer();
+            let arr = Arrangement { notes: Vec::new(), clips: vec![PlacedClip { start_frame: 10, data: data.clone().into(), side: None, gain_l: 1.0, gain_r: 0.5, send, itd }] };
+            let _ = tx.push(arrangement_msg(arr));
+            let _ = tx.push(RtMsg::Play);
+            r.handle_messages();
+            r.render_block(64);
+            if send > 0.0 {
+                assert_eq!(at(&r.mix_send), Some(10), "the room hears it at once");
+                continue;
+            }
+            assert_eq!(at(&r.mix_l), Some(10 + late_l), "left, itd {itd}");
+            assert_eq!(at(&r.mix_r), Some(10 + late_r), "right, itd {itd}");
+            assert_eq!((r.mix_l[10 + late_l], r.mix_r[10 + late_r]), (0.5, 0.25), "the levels stay");
+        }
+        // the delayed ear plays the clip to its end: past the clip's last frame
+        let (mut r, mut tx, _g) = renderer();
+        let clip = PlacedClip { start_frame: 0, data: vec![0.25f32; 50].into(), side: None, gain_l: 1.0, gain_r: 1.0, send: 0.0, itd: 5.0 };
+        let _ = tx.push(arrangement_msg(Arrangement { notes: Vec::new(), clips: vec![clip] }));
+        let _ = tx.push(RtMsg::Play);
+        r.handle_messages();
+        r.render_block(64);
+        assert_eq!((r.mix_l[54], r.mix_l[55], r.mix_r[49], r.mix_r[50]), (0.25, 0.0, 0.25, 0.0));
+    }
+
+    #[test]
     fn side_signal_widens_left_and_right() {
         let (mut r, mut tx, _g) = renderer();
         let data: Arc<[f32]> = vec![0.5f32; 64].into();
         let side: Arc<[f32]> = vec![0.25f32; 64].into();
-        let arr = Arrangement { notes: Vec::new(), clips: vec![PlacedClip { start_frame: 0, data, side: Some(side), gain_l: 1.0, gain_r: 1.0, send: 0.0 }] };
+        let arr = Arrangement { notes: Vec::new(), clips: vec![PlacedClip { start_frame: 0, data, side: Some(side), gain_l: 1.0, gain_r: 1.0, send: 0.0, itd: 0.0 }] };
         let _ = tx.push(arrangement_msg(arr));
         let _ = tx.push(RtMsg::Play);
         let mut out = vec![0f32; 2 * 32];
@@ -1381,7 +1454,7 @@ mod tests {
     fn preview_plays_while_transport_is_stopped() {
         let (mut r, mut tx, _g) = renderer();
         let data: Arc<[f32]> = vec![0.25f32; 10].into();
-        let clip = PlacedClip { start_frame: 0, data, side: None, gain_l: 1.0, gain_r: 1.0, send: 0.0 };
+        let clip = PlacedClip { start_frame: 0, data, side: None, gain_l: 1.0, gain_r: 1.0, send: 0.0, itd: 0.0 };
         let _ = tx.push(RtMsg::Preview(Arc::new(Arrangement { notes: Vec::new(), clips: vec![clip] })));
         let mut out = vec![0f32; 2 * 16];
         r.process(&mut out);
@@ -1417,7 +1490,7 @@ mod tests {
     #[test]
     fn offline_render_matches_the_clip_mix() {
         let data: Arc<[f32]> = vec![0.25f32; 100].into();
-        let arr = Arrangement { notes: Vec::new(), clips: vec![PlacedClip { start_frame: 10, data, side: None, gain_l: 1.0, gain_r: 0.5, send: 0.0 }] };
+        let arr = Arrangement { notes: Vec::new(), clips: vec![PlacedClip { start_frame: 10, data, side: None, gain_l: 1.0, gain_r: 0.5, send: 0.0, itd: 0.0 }] };
         let (l, r) = render_offline(arr, 48_000, 2_000);
         assert_eq!(l.len(), 2_000);
         assert_eq!(l[5], 0.0);
@@ -1451,7 +1524,7 @@ mod tests {
     fn reports_previewing_until_the_preview_has_played() {
         let (mut r, mut tx, _g) = renderer();
         let data: Arc<[f32]> = vec![0.1f32; 300].into();
-        let _ = tx.push(RtMsg::Preview(Arc::new(Arrangement { notes: Vec::new(), clips: vec![PlacedClip { start_frame: 0, data, side: None, gain_l: 1.0, gain_r: 1.0, send: 0.0 }] })));
+        let _ = tx.push(RtMsg::Preview(Arc::new(Arrangement { notes: Vec::new(), clips: vec![PlacedClip { start_frame: 0, data, side: None, gain_l: 1.0, gain_r: 1.0, send: 0.0, itd: 0.0 }] })));
         let mut out = vec![0f32; 2 * 256];
         r.process(&mut out);
         assert!(r.shared.previewing.load(Ordering::Relaxed));
@@ -1459,7 +1532,7 @@ mod tests {
         assert!(!r.shared.previewing.load(Ordering::Relaxed), "nach 512 von 300 Frames vorbei");
         // stop = empty preview
         let data: Arc<[f32]> = vec![0.1f32; 3000].into();
-        let _ = tx.push(RtMsg::Preview(Arc::new(Arrangement { notes: Vec::new(), clips: vec![PlacedClip { start_frame: 0, data, side: None, gain_l: 1.0, gain_r: 1.0, send: 0.0 }] })));
+        let _ = tx.push(RtMsg::Preview(Arc::new(Arrangement { notes: Vec::new(), clips: vec![PlacedClip { start_frame: 0, data, side: None, gain_l: 1.0, gain_r: 1.0, send: 0.0, itd: 0.0 }] })));
         r.process(&mut out);
         assert!(r.shared.previewing.load(Ordering::Relaxed));
         let _ = tx.push(RtMsg::Preview(Arc::new(Arrangement::default())));
@@ -1471,12 +1544,12 @@ mod tests {
     fn preview_more_continues_where_the_preview_is() {
         let (mut r, mut tx, _g) = renderer();
         let a: Arc<[f32]> = vec![0.1f32; 256].into();
-        let _ = tx.push(RtMsg::Preview(Arc::new(Arrangement { notes: Vec::new(), clips: vec![PlacedClip { start_frame: 0, data: a, side: None, gain_l: 1.0, gain_r: 1.0, send: 0.0 }] })));
+        let _ = tx.push(RtMsg::Preview(Arc::new(Arrangement { notes: Vec::new(), clips: vec![PlacedClip { start_frame: 0, data: a, side: None, gain_l: 1.0, gain_r: 1.0, send: 0.0, itd: 0.0 }] })));
         let mut out = vec![0f32; 2 * 256];
         r.process(&mut out);
         // second piece right behind it: keeps running without restarting from the beginning
         let b: Arc<[f32]> = vec![0.3f32; 256].into();
-        let _ = tx.push(RtMsg::PreviewMore(Arc::new(Arrangement { notes: Vec::new(), clips: vec![PlacedClip { start_frame: 256, data: b, side: None, gain_l: 1.0, gain_r: 1.0, send: 0.0 }] })));
+        let _ = tx.push(RtMsg::PreviewMore(Arc::new(Arrangement { notes: Vec::new(), clips: vec![PlacedClip { start_frame: 256, data: b, side: None, gain_l: 1.0, gain_r: 1.0, send: 0.0, itd: 0.0 }] })));
         r.process(&mut out);
         assert_eq!(out[0], 0.3);
         r.process(&mut out);
@@ -1491,7 +1564,7 @@ mod tests {
             }
             let start = self.0 * 100;
             self.0 += 1;
-            Some((PlacedClip { start_frame: start, data: vec![0.5f32; 100].into(), side: None, gain_l: 1.0, gain_r: 1.0, send: 0.0 }, start + 100))
+            Some((PlacedClip { start_frame: start, data: vec![0.5f32; 100].into(), side: None, gain_l: 1.0, gain_r: 1.0, send: 0.0, itd: 0.0 }, start + 100))
         }
     }
 
@@ -1514,7 +1587,7 @@ mod tests {
         // device change (desktop): the new callback knows tempo, metronome, loop and arrangement
         let mut m = crate::device::Mirror::default();
         let data: Arc<[f32]> = vec![0.5f32; 100].into();
-        let arr = Arc::new(Arrangement { notes: Vec::new(), clips: vec![PlacedClip { start_frame: 0, data, side: None, gain_l: 1.0, gain_r: 1.0, send: 0.0 }] });
+        let arr = Arc::new(Arrangement { notes: Vec::new(), clips: vec![PlacedClip { start_frame: 0, data, side: None, gain_l: 1.0, gain_r: 1.0, send: 0.0, itd: 0.0 }] });
         for msg in [RtMsg::Tempo { bpm: 90.0, beats_per_bar: 3 }, RtMsg::Metronome(true), RtMsg::Loop(Some((1.0, 2.0))), RtMsg::Arrangement { arrangement: arr, tempo: None }, RtMsg::Play] {
             m.note(&msg, 48_000);
         }
@@ -1573,7 +1646,7 @@ mod tests {
             let clips = (0..n)
                 .map(|i| {
                     let (d, sd) = &bufs[i % 16];
-                    PlacedClip { start_frame: (i % 97) as u64, data: d.clone(), side: Some(sd.clone()), gain_l: 0.8, gain_r: 0.7, send: 0.3 }
+                    PlacedClip { start_frame: (i % 97) as u64, data: d.clone(), side: Some(sd.clone()), gain_l: 0.8, gain_r: 0.7, send: 0.3, itd: 0.0 }
                 })
                 .collect();
             m.send(arrangement_msg(Arrangement { clips, notes: Vec::new() }));
@@ -1600,7 +1673,7 @@ mod tests {
 
     fn note_clip(track: u64, start_beats: f64, patch: Patch, shaping: Shaping, notes: &[(f64, f64, f32)], len_beats: f64) -> NoteClip {
         let notes: Vec<LiveNote> = notes.iter().map(|&(s, l, m)| LiveNote::new(s, l, m, 0.5)).collect();
-        NoteClip { track, start_beats, notes: Arc::new(LiveNotes::new(patch, shaping, &notes, len_beats, SR)), gain_l: 1.0, gain_r: 1.0, send: 0.0 }
+        NoteClip { track, start_beats, notes: Arc::new(LiveNotes::new(patch, shaping, &notes, len_beats, SR)), gain_l: 1.0, gain_r: 1.0, send: 0.0, itd: 0.0 }
     }
 
     fn live(clips: Vec<NoteClip>) -> Arrangement {
@@ -1650,6 +1723,44 @@ mod tests {
             assert!(rms(&offline) > 0.001, "{patch:?} sounds");
             assert!(diff < 1e-4, "{patch:?}: live differs from offline by {diff}");
         }
+    }
+
+    #[test]
+    fn a_live_track_to_the_side_reaches_the_far_ear_later() {
+        let shaping = Shaping { waerme: 0.4, ..Default::default() };
+        let notes = [(0.0, 1.0, 60.0), (1.0, 1.0, 67.0)];
+        let play = |itd: f32| {
+            let clip = NoteClip { itd, ..note_clip(1, 0.0, pluck(), shaping, &notes, 2.0) };
+            let (mut r, mut tx, mut grx) = renderer();
+            let _ = tx.push(RtMsg::Tempo { bpm: 120.0, beats_per_bar: 4 });
+            let _ = tx.push(arrangement_msg(live(vec![clip])));
+            let _ = tx.push(RtMsg::Play);
+            let (mut left, mut right) = (Vec::new(), Vec::new());
+            for _ in 0..200 {
+                r.handle_messages();
+                r.render_block(BLOCK);
+                left.extend_from_slice(&r.mix_l[..BLOCK]);
+                right.extend_from_slice(&r.mix_r[..BLOCK]);
+                while let Ok(g) = grx.pop() {
+                    drop(g);
+                }
+            }
+            (left, right)
+        };
+        let (l0, r0) = play(0.0);
+        assert_eq!(l0, r0, "in the middle both ears hear the same");
+        // to the right: the left ear hears exactly the right one, 20 frames later
+        let (l, r) = play(20.0);
+        assert_eq!(r, r0, "the near ear as before");
+        assert!(rms(&l0) > 0.01);
+        let diff = l[20..].iter().zip(&r0).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        assert!(diff < 1e-6, "the far ear is the near one, delayed: {diff}");
+        assert!(l[..20].iter().all(|v| v.abs() < 1e-9));
+        // fractional delays lie between the frames
+        let (l, r) = play(-6.5);
+        assert_eq!(l, l0, "to the left the left ear is the near one");
+        let mid = |i: usize| 0.5 * (r0[i - 6] + r0[i - 7]);
+        assert!((1000..5000).all(|i| (r[i] - mid(i)).abs() < 1e-5));
     }
 
     #[test]
@@ -1883,7 +1994,7 @@ mod tests {
                 n.send = 0.1 * k as f32;
                 n.gain_l = 1.0 - 0.1 * k as f32;
             }
-            a.clips.push(PlacedClip { start_frame: 1000, data: vec![0.2f32; 30_000].into(), side: None, gain_l: 0.5, gain_r: 0.7, send: 0.3 });
+            a.clips.push(PlacedClip { start_frame: 1000, data: vec![0.2f32; 30_000].into(), side: None, gain_l: 0.5, gain_r: 0.7, send: 0.3, itd: 0.0 });
             a
         };
         let frames = 7 * 48_000;

@@ -16,6 +16,7 @@ import { chatPanel } from "./chat.js";
 import { fuguePanel } from "./fugue.js";
 import { harmonyPanel } from "./harmony.js";
 import { rhythmPanel } from "./rhythm.js";
+import { roomPanel } from "./room.js";
 import { songPanel } from "./song.js";
 import { historyPanel } from "./history.js";
 import { libraryPanel, librarySignals } from "./library.js";
@@ -24,7 +25,7 @@ import { accentsText, articulationText, drawMarks, dynamicsRange, noteAlpha } fr
 import { soundPanel } from "./sound.js";
 import type { Analysis, Note, Track, VoicesAnalysis } from "../types.js";
 
-type Tab = "clip" | "analyse" | "klang" | "rhythmus" | "song" | "historie" | "agent" | "bibliothek" | "harmonie" | "fuge";
+type Tab = "clip" | "analyse" | "klang" | "rhythmus" | "song" | "historie" | "agent" | "bibliothek" | "harmonie" | "fuge" | "raum";
 
 interface Panel {
   el: HTMLElement;
@@ -459,6 +460,7 @@ class KwPanel extends HTMLElement {
     if (tab === "song") return songPanel();
     if (tab === "historie") return historyPanel();
     if (tab === "fuge") return fuguePanel();
+    if (tab === "raum") return roomPanel();
     if (tab === "clip") {
       if (track && clipId != null) return clipPanel(track.id, clipId);
       if (track) return placeholder(t("Track \"{name}\" selected – click a clip in the timeline.", { name: track.name }));

@@ -73,10 +73,10 @@ impl Kind {
 }
 
 /// Numbers per clip in an arrangement message.
-pub const CLIP_FIELDS: usize = 6;
+pub const CLIP_FIELDS: usize = 7;
 
 /// Numbers per note clip in an arrangement message.
-pub const NOTE_CLIP_FIELDS: usize = 6;
+pub const NOTE_CLIP_FIELDS: usize = 7;
 
 /// Numbers per note in a [`Kind::Notes`] message.
 pub const NOTE_FIELDS: usize = 14;
@@ -123,7 +123,7 @@ pub fn encode_clips(arr: &Arrangement, mut id: impl FnMut(&Arc<[f32]>) -> u32) -
     for c in arr.clips.iter().filter(|c| !c.data.is_empty()) {
         let data = id(&c.data);
         let side = c.side.as_ref().map(&mut id).unwrap_or(0);
-        out.extend_from_slice(&[data as f64, side as f64, c.start_frame as f64, c.gain_l as f64, c.gain_r as f64, c.send as f64]);
+        out.extend_from_slice(&[data as f64, side as f64, c.start_frame as f64, c.gain_l as f64, c.gain_r as f64, c.send as f64, c.itd as f64]);
     }
     out
 }
@@ -136,7 +136,7 @@ pub fn encode_arrangement(arr: &Arrangement, tempo: Option<(f64, u32)>, buffer: 
     out.push((clips.len() / CLIP_FIELDS) as f64);
     out.extend(clips);
     for n in &arr.notes {
-        out.extend_from_slice(&[notes(&n.notes) as f64, n.track as f64, n.start_beats, n.gain_l as f64, n.gain_r as f64, n.send as f64]);
+        out.extend_from_slice(&[notes(&n.notes) as f64, n.track as f64, n.start_beats, n.gain_l as f64, n.gain_r as f64, n.send as f64, n.itd as f64]);
     }
     out
 }
@@ -215,7 +215,7 @@ pub fn decode(kind: Kind, d: &[f64], buffers: &HashMap<u32, Arc<[f32]>>, notes: 
     let clip = |c: &[f64]| {
         let data = buffers.get(&(c[0] as u32))?.clone();
         let side = if c[1] > 0.0 { buffers.get(&(c[1] as u32)).cloned() } else { None };
-        Some(PlacedClip { data, side, start_frame: c[2].max(0.0) as u64, gain_l: c[3] as f32, gain_r: c[4] as f32, send: c[5] as f32 })
+        Some(PlacedClip { data, side, start_frame: c[2].max(0.0) as u64, gain_l: c[3] as f32, gain_r: c[4] as f32, send: c[5] as f32, itd: c[6] as f32 })
     };
     Some(match kind {
         Kind::Play => RtMsg::Play,
@@ -237,7 +237,7 @@ pub fn decode(kind: Kind, d: &[f64], buffers: &HashMap<u32, Arc<[f32]>>, notes: 
                 .unwrap_or(&[])
                 .chunks_exact(NOTE_CLIP_FIELDS)
                 .filter_map(|c| {
-                    Some(NoteClip { notes: notes.get(&(c[0] as u32))?.clone(), track: c[1] as u64, start_beats: c[2], gain_l: c[3] as f32, gain_r: c[4] as f32, send: c[5] as f32 })
+                    Some(NoteClip { notes: notes.get(&(c[0] as u32))?.clone(), track: c[1] as u64, start_beats: c[2], gain_l: c[3] as f32, gain_r: c[4] as f32, send: c[5] as f32, itd: c[6] as f32 })
                 })
                 .collect();
             RtMsg::Arrangement { arrangement: Arc::new(Arrangement { clips, notes: note_clips }), tempo }
@@ -275,8 +275,8 @@ mod tests {
         let s: Arc<[f32]> = vec![0.1f32; 10].into();
         let arr = Arrangement {
             clips: vec![
-                PlacedClip { start_frame: 480, data: a.clone(), side: Some(s.clone()), gain_l: 0.5, gain_r: 0.75, send: 0.2 },
-                PlacedClip { start_frame: 0, data: Arc::from(Vec::new()), side: None, gain_l: 1.0, gain_r: 1.0, send: 0.0 },
+                PlacedClip { start_frame: 480, data: a.clone(), side: Some(s.clone()), gain_l: 0.5, gain_r: 0.75, send: 0.2, itd: -12.5 },
+                PlacedClip { start_frame: 0, data: Arc::from(Vec::new()), side: None, gain_l: 1.0, gain_r: 1.0, send: 0.0, itd: 0.0 },
             ],
             notes: Vec::new(),
         };
@@ -286,7 +286,7 @@ mod tests {
         let Some(RtMsg::Preview(back)) = decode(Kind::Preview, &d, &buffers, &HashMap::new()) else { panic!("preview expected") };
         let c = &back.clips[0];
         assert!(Arc::ptr_eq(&c.data, &a) && Arc::ptr_eq(c.side.as_ref().unwrap(), &s));
-        assert_eq!((c.start_frame, c.gain_l, c.gain_r), (480, 0.5, 0.75));
+        assert_eq!((c.start_frame, c.gain_l, c.gain_r, c.itd), (480, 0.5, 0.75, -12.5), "with the time between the ears");
         assert!((c.send - 0.2).abs() < 1e-6);
         // unknown buffer: clip is dropped
         let msg = encode_arrangement(&arr, None, |b| if Arc::ptr_eq(b, &a) { 7 } else { 9 }, |_| 0);
@@ -297,7 +297,7 @@ mod tests {
     #[test]
     fn arrangement_carries_the_tempo_along() {
         let a: Arc<[f32]> = vec![0.5f32; 16].into();
-        let arr = Arrangement { clips: vec![PlacedClip { start_frame: 96, data: a.clone(), side: None, gain_l: 1.0, gain_r: 0.25, send: 0.5 }], notes: Vec::new() };
+        let arr = Arrangement { clips: vec![PlacedClip { start_frame: 96, data: a.clone(), side: None, gain_l: 1.0, gain_r: 0.25, send: 0.5, itd: 0.0 }], notes: Vec::new() };
         let buffers = HashMap::from([(3, a.clone())]);
         for tempo in [Some((132.5, 3)), None] {
             let msg = encode_arrangement(&arr, tempo, |_| 3, |_| 0);
@@ -350,13 +350,13 @@ mod tests {
             assert_eq!(back.tables().len(), live.tables().len());
             // an arrangement refers to it by its ID
             let back = Arc::new(back);
-            let arr = Arrangement { clips: Vec::new(), notes: vec![NoteClip { track: 3, start_beats: 8.0, notes: live.clone(), gain_l: 0.5, gain_r: 0.7, send: 0.1 }] };
+            let arr = Arrangement { clips: Vec::new(), notes: vec![NoteClip { track: 3, start_beats: 8.0, notes: live.clone(), gain_l: 0.5, gain_r: 0.7, send: 0.1, itd: 21.0 }] };
             let msg = encode_arrangement(&arr, Some((100.0, 4)), |_| 0, |_| 5);
             let known = HashMap::from([(5, back.clone())]);
             let Some(RtMsg::Arrangement { arrangement, .. }) = decode(Kind::Arrangement, &msg, &HashMap::new(), &known) else { panic!() };
             let c = &arrangement.notes[0];
             assert!(Arc::ptr_eq(&c.notes, &back));
-            assert_eq!((c.track, c.start_beats, c.gain_l, c.gain_r), (3, 8.0, 0.5, 0.7));
+            assert_eq!((c.track, c.start_beats, c.gain_l, c.gain_r, c.itd), (3, 8.0, 0.5, 0.7, 21.0));
         }
     }
 }

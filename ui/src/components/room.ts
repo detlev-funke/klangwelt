@@ -569,18 +569,25 @@ export function roomPanel(): { el: HTMLElement; update(): void } {
       schedule();
     }
   });
-  canvas.addEventListener(
-    "wheel",
-    (e) => {
-      e.preventDefault();
-      if (cs.follow) cs = { ...cs, cam: camera(project()), follow: false };
-      const steps = clamp(e.deltaY / 100, -3, 3) || Math.sign(e.deltaY);
-      cs = { ...cs, preset: null, cam: zoom(cs.cam, steps) };
-      saveCam();
-      update();
-    },
-    { passive: false },
-  );
+  const onWheel = (e: WheelEvent) => {
+    e.preventDefault();
+    if (cs.follow) cs = { ...cs, cam: camera(project()), follow: false };
+    const steps = clamp(e.deltaY / 100, -3, 3) || Math.sign(e.deltaY);
+    cs = { ...cs, preset: null, cam: zoom(cs.cam, steps) };
+    saveCam();
+    update();
+  };
+  // A blocking wheel listener only while the room is shown: registered on the canvas of a
+  // hidden panel, it kept the desktop app's WebView from handing Ctrl+wheel to other panels
+  // (the library's note roll no longer zoomed).
+  let wheelOn = false;
+  effect(() => {
+    const on = visiblePanels.value.has("raum");
+    if (on === wheelOn) return;
+    wheelOn = on;
+    if (on) canvas.addEventListener("wheel", onWheel, { passive: false });
+    else canvas.removeEventListener("wheel", onWheel);
+  });
 
   // a track from the bar below dragged into the room
   function chip(tr: Track): HTMLElement {

@@ -3608,6 +3608,11 @@ const dict: Dict = {
   "Melody notes are green where the chord under them carries them and orange where they rub against it – a tension that wants to resolve.": "Les notes de la mélodie sont vertes là où l’accord en dessous les porte et orange là où elles frottent contre lui – une tension qui veut se résoudre.",
   "**Generate harmony** writes chords for the whole melody, in the style, chord length and sound chosen at the top – one undo step.": "**Générer l'harmonie** écrit des accords pour toute la mélodie, dans le style, la durée d’accord et le son choisis en haut – une seule étape d’annulation.",
   "Play / stop": "Lecture / arrêt",
+  // Distortion: tooltips of the four controls
+  "How hard the sound is driven into the distortion – the loudness stays the same": "À quel point le son est poussé dans la distorsion – le volume reste le même",
+  "Darker or brighter after the distortion": "Plus sombre ou plus clair après la distorsion",
+  "How much of the distorted sound is blended in – at 0 the sound stays dry": "Quelle part du son distordu est mélangée – à 0 le son reste sec",
+  "The character of the chosen kind": "Le caractère du type choisi",
 };
 
 export default dict;

@@ -199,3 +199,19 @@ test("room sound off: the tracks' own pan again, the places stay", async () => {
   assert.ok(await center("kw-panel[tab=raum] .room-off"), "the hint is back");
   assert.equal(await app.eval(() => T.$("kw-panel[tab=raum] .room-switch").getAttribute("aria-checked")), "false");
 });
+
+test("the mouse wheel zooms the room while it is shown", async () => {
+  await app.eval(() => T.st.showPanel("raum"));
+  await app.waitFor(() => T.st.visiblePanels.peek().has("raum") && T.$("kw-panel[tab=raum] canvas.room-canvas")?.clientWidth > 100, { what: "room window" });
+  const dist = () => app.eval(() => JSON.parse(localStorage.getItem("klangwelt.room.camera") ?? "null")?.cam?.dist ?? null);
+  const before = await dist();
+  const c = await center("kw-panel[tab=raum] canvas.room-canvas");
+  for (let i = 0; i < 3; i++) {
+    await app.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: c.x, y: c.y, deltaX: 0, deltaY: -200 });
+    await sleep(50);
+  }
+  await app.waitFor((b) => {
+    const d = JSON.parse(localStorage.getItem("klangwelt.room.camera") ?? "null")?.cam?.dist;
+    return d != null && (b == null || d < b);
+  }, { what: "closer after the wheel" }, before);
+});

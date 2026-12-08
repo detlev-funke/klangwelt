@@ -145,9 +145,16 @@ export function distortionBox(spec: DistortionSpec, hooks: DistortionHooks): Dis
         mix: [t("Mix"), t("dry"), t("wet")],
         form: [kind?.form ?? t("Shape"), ...(kind?.formWords ?? ["", ""])],
       };
+      const hints: Record<Exclude<keyof Distortion, "art">, string> = {
+        drive: t("How hard the sound is driven into the distortion – the loudness stays the same"),
+        ton: t("Darker or brighter after the distortion"),
+        mix: t("How much of the distorted sound is blended in – at 0 the sound stays dry"),
+        form: t("The character of the chosen kind"),
+      };
       for (const c of ctls) {
         const [label, lo, hi] = names[c.key as Exclude<keyof Distortion, "art">];
         const v = cur[c.key];
+        c.row.title = `${label}: ${hints[c.key as Exclude<keyof Distortion, "art">]}${lo && hi ? ` (${lo} … ${hi})` : ""}`;
         c.label.textContent = label;
         c.lo.textContent = lo;
         c.hi.textContent = hi;

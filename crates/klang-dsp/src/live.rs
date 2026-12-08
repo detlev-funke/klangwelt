@@ -263,23 +263,27 @@ fn plan(patch: &Patch, notes: &[(f32, f32, f32)]) -> Vec<Plan> {
             plans
         }
         Patch::Bass(b) => {
+            // a line: each note until the next begins, tied single notes glide – notes struck
+            // together are a chord and sound together (see bass::render_bass)
             let mut plans = vec![Plan::default(); notes.len()];
             let mut order: Vec<usize> = (0..notes.len()).collect();
             order.sort_by(|&a, &b| notes[a].0.total_cmp(&notes[b].0));
-            let mut prev: Option<(f32, f32)> = None; // (end, frequency)
-            for (j, &i) in order.iter().enumerate() {
-                let (start, len, midi) = notes[i];
-                let freq = midi_to_hz(midi);
-                if let Some(&next) = order.get(j + 1) {
-                    plans[i].cut = notes[next].0 - start;
-                }
-                if let Some((end, f)) = prev {
-                    plans[i].gap = start - end;
-                    if b.glide > 0.01 {
-                        plans[i].glide_from = f;
+            let groups = crate::bass::together(&order.iter().map(|&i| notes[i].0).collect::<Vec<_>>(), 1e-3);
+            for (k, &(a, z)) in groups.iter().enumerate() {
+                let next = groups.get(k + 1).map(|&(c, _)| notes[order[c]].0);
+                let prev = (k > 0 && z - a == 1).then(|| groups[k - 1]).filter(|&(c, d)| d - c == 1).map(|(c, _)| notes[order[c]]);
+                for &i in &order[a..z] {
+                    let (start, ..) = notes[i];
+                    if let Some(n) = next {
+                        plans[i].cut = n - start;
+                    }
+                    if let Some((ps, pl, pm)) = prev {
+                        plans[i].gap = start - (ps + pl);
+                        if b.glide > 0.01 {
+                            plans[i].glide_from = midi_to_hz(pm);
+                        }
                     }
                 }
-                prev = Some((start + len, freq));
             }
             plans
         }
@@ -472,7 +476,7 @@ impl Voice {
                 (v.len, Kind::Harps(v))
             }
             Patch::Bass(p) => {
-                let dur = n.dur_secs.min(cut_secs.max(0.02));
+                let dur = crate::bass::cut_dur(n.dur_secs, cut_secs);
                 // tied notes (the next one at most 30 ms after the end of the previous one) glide
                 let legato = plan.gap * unit_secs <= 0.03;
                 let from = (legato && plan.glide_from > 0.0).then_some(plan.glide_from);

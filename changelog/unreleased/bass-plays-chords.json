@@ -1,0 +1,22 @@
+{
+  "type": "fixed",
+  "title": {
+    "en": "The bass plays chords",
+    "de": "Der Bass spielt Akkorde",
+    "fr": "La basse joue des accords",
+    "it": "Il basso suona accordi",
+    "es": "El bajo toca acordes",
+    "nl": "De bas speelt akkoorden",
+    "pl": "Bas gra akordy"
+  },
+  "text": {
+    "en": "with the Bass instrument on a chord track (or on notes struck together), only one note of each chord used to sound – the others stopped at once. Now notes that begin together ring together; a bass line one note after the other stays as it was, with its glide between tied notes.",
+    "de": "Mit dem Instrument „Bass“ auf einer Akkordspur (oder bei gleichzeitig angeschlagenen Noten) klang bisher nur ein Ton jedes Akkords – die anderen verstummten sofort. Jetzt klingen Töne, die zusammen beginnen, zusammen; eine Basslinie Ton für Ton bleibt, wie sie war, mit ihrem Gleiten zwischen gebundenen Tönen.",
+    "fr": "avec l’instrument Basse sur une piste d’accords (ou sur des notes frappées ensemble), une seule note de chaque accord sonnait – les autres s’arrêtaient aussitôt. Désormais les notes qui commencent ensemble sonnent ensemble ; une ligne de basse note après note reste comme avant, avec son glissé entre notes liées.",
+    "it": "con lo strumento Basso su una traccia di accordi (o su note suonate insieme) suonava solo una nota di ogni accordo – le altre si fermavano subito. Ora le note che iniziano insieme suonano insieme; una linea di basso nota dopo nota resta com’era, con il suo glissato tra note legate.",
+    "es": "con el instrumento Bajo en una pista de acordes (o con notas tocadas a la vez) solo sonaba una nota de cada acorde – las demás se callaban enseguida. Ahora las notas que empiezan juntas suenan juntas; una línea de bajo nota a nota sigue como estaba, con su deslizamiento entre notas ligadas.",
+    "nl": "met het instrument Bas op een akkoordspoor (of bij noten die tegelijk worden aangeslagen) klonk alleen één toon van elk akkoord – de andere stopten meteen. Nu klinken tonen die samen beginnen samen; een baslijn toon na toon blijft zoals hij was, met zijn glijden tussen gebonden tonen.",
+    "pl": "z instrumentem Bas na ścieżce akordów (lub przy nutach uderzonych razem) brzmiała tylko jedna nuta każdego akordu – pozostałe od razu milkły. Teraz nuty, które zaczynają się razem, brzmią razem; linia basu nuta po nucie zostaje jak była, z poślizgiem między nutami łączonymi."
+  },
+  "dev": "klang-dsp bass.rs: together/cut_dur/TOGETHER_SECS; render_bass and live plan() group notes struck together – no cut, no glide inside a chord; glide only between single notes."
+}

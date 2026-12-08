@@ -146,29 +146,59 @@ fn voice(freq: f32, from_hz: Option<f32>, dur: f32, note: &NoteSpec, sr: f32, p:
     out
 }
 
-/// Renders a bass line monophonically. Tied notes (the next one starts before
-/// the previous one ends, or at most 30 ms after it) glide when `glide > 0`.
+/// Notes that begin less than this apart (seconds) are struck together – a chord, even a
+/// slightly spread one: none of them cuts another off.
+pub const TOGETHER_SECS: f32 = 0.03;
+
+/// Groups of notes that begin together (positions sorted, any unit): index ranges into
+/// `starts`, each group the notes within `tol` of its first one.
+pub fn together(starts: &[f32], tol: f32) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut a = 0;
+    for i in 1..=starts.len() {
+        if i == starts.len() || starts[i] - starts[a] > tol {
+            out.push((a, i));
+            a = i;
+        }
+    }
+    out
+}
+
+/// How long a note sounds when the next one (of the line) begins `cut` after it: a line is
+/// monophonic, a note ends at the latest when the next one begins – unless that one is struck
+/// together with it (a chord).
+pub fn cut_dur(dur: f32, cut: f32) -> f32 {
+    if cut < TOGETHER_SECS {
+        dur
+    } else {
+        dur.min(cut.max(0.02))
+    }
+}
+
+/// Renders a bass line: monophonic, but notes that begin together (a chord) sound together.
+/// Tied single notes (the next one starts before the previous one ends, or at most 30 ms after
+/// it) glide when `glide > 0`; into and out of a chord nothing glides.
 pub fn render_bass(notes: &[NoteSpec], total_secs: f32, sr: f32, p: &BassParams) -> Vec<f32> {
     let mut sorted: Vec<&NoteSpec> = notes.iter().collect();
     sorted.sort_by(|a, b| a.start_secs.total_cmp(&b.start_secs));
     let mut out = vec![0f32; ((total_secs.max(0.0) + 0.2) * sr) as usize];
-    let mut prev: Option<(f32, f32)> = None; // (end, frequency)
-    for (i, n) in sorted.iter().enumerate() {
-        let freq = midi_to_hz(n.midi);
-        // monophonic: a note ends at the latest when the next one begins
-        let next_start = sorted.get(i + 1).map(|m| m.start_secs).unwrap_or(f32::MAX);
-        let dur = n.dur_secs.min((next_start - n.start_secs).max(0.02));
-        let legato = prev.map(|(end, _)| n.start_secs <= end + 0.03).unwrap_or(false);
-        let from = if legato && p.glide > 0.01 { prev.map(|(_, f)| f) } else { None };
-        let v = voice(freq, from, dur, n, sr, p);
-        let start = (n.start_secs.max(0.0) * sr) as usize;
-        for (j, s) in v.iter().enumerate() {
-            match out.get_mut(start + j) {
-                Some(o) => *o += s,
-                None => break,
+    let groups = together(&sorted.iter().map(|n| n.start_secs).collect::<Vec<_>>(), 1e-3);
+    for (k, &(a, b)) in groups.iter().enumerate() {
+        let next_start = groups.get(k + 1).map(|&(c, _)| sorted[c].start_secs).unwrap_or(f32::MAX);
+        let prev = (k > 0 && b - a == 1).then(|| groups[k - 1]).filter(|&(c, d)| d - c == 1).map(|(c, _)| sorted[c]);
+        for n in &sorted[a..b] {
+            let dur = cut_dur(n.dur_secs, next_start - n.start_secs);
+            let legato = prev.is_some_and(|q| n.start_secs <= q.start_secs + q.dur_secs + 0.03);
+            let from = if legato && p.glide > 0.01 { prev.map(|q| midi_to_hz(q.midi)) } else { None };
+            let v = voice(midi_to_hz(n.midi), from, dur, n, sr, p);
+            let start = (n.start_secs.max(0.0) * sr) as usize;
+            for (j, s) in v.iter().enumerate() {
+                match out.get_mut(start + j) {
+                    Some(o) => *o += s,
+                    None => break,
+                }
             }
         }
-        prev = Some((n.start_secs + n.dur_secs, freq));
     }
     out
 }
@@ -184,6 +214,27 @@ mod tests {
 
     fn note(midi: f32, start: f32, dur: f32) -> NoteSpec {
         NoteSpec::new(start, dur, midi, 0.9)
+    }
+
+    #[test]
+    fn a_chord_on_the_bass_sounds_with_all_its_notes() {
+        let p = BassParams::default();
+        // C2–E2–G2 struck together, a second each: every note rings through, not just one
+        let chord = [note(36.0, 0.0, 1.0), note(40.0, 0.0, 1.0), note(43.0, 0.0, 1.0)];
+        let x = render_bass(&chord, 1.2, SR, &p);
+        let rms = |a: f32, b: f32| (x[(a * SR) as usize..(b * SR) as usize].iter().map(|v| v * v).sum::<f32>() / ((b - a) * SR)).sqrt();
+        let single = render_bass(&[note(36.0, 0.0, 1.0)], 1.2, SR, &p);
+        let rms1 = (single[(0.5 * SR) as usize..(0.9 * SR) as usize].iter().map(|v| v * v).sum::<f32>() / (0.4 * SR)).sqrt();
+        assert!(rms(0.5, 0.9) > 1.3 * rms1, "chord {} vs one note {}", rms(0.5, 0.9), rms1);
+        // the same three one after the other: each ends when the next begins (a line)
+        let line = [note(36.0, 0.0, 1.0), note(40.0, 0.3, 1.0), note(43.0, 0.6, 1.0)];
+        let y = render_bass(&line, 1.8, SR, &p);
+        let late = (y[(0.7 * SR) as usize..(0.9 * SR) as usize].iter().map(|v| v * v).sum::<f32>() / (0.2 * SR)).sqrt();
+        assert!(late < 1.3 * rms1, "a line stays one voice: {late} vs {rms1}");
+        // slightly spread (10 ms apart) still counts as struck together
+        assert_eq!(cut_dur(1.0, 0.01), 1.0);
+        assert_eq!(cut_dur(1.0, 0.3), 0.3);
+        assert_eq!(together(&[0.0, 0.0, 0.0, 1.0, 2.0, 2.0], 1e-3), vec![(0, 3), (3, 4), (4, 6)]);
     }
 
     #[test]

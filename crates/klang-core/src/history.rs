@@ -86,8 +86,18 @@ pub(crate) struct Before {
 
 impl Before {
     pub(crate) fn of(p: &Project, cmd: &Command) -> Self {
+        Self::of_also(p, cmd, std::iter::empty())
+    }
+
+    /// [`Before::of`] and further tracks the step may change (layers following their chords).
+    pub(crate) fn of_also(p: &Project, cmd: &Command, also: impl Iterator<Item = Id>) -> Self {
         let mut ids = Vec::new();
         cmd.touched_tracks(&mut ids);
+        for id in also {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
         Before {
             tracks: ids.into_iter().map(|id| (id, p.track(id).cloned())).collect(),
             header: header(p),

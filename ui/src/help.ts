@@ -295,6 +295,43 @@ const ENTRIES: Entry[] = [
 
   // ------------------------------------------------ Harmony
   { sel: "kw-panel[tab=harmonie] .hc-accompany", topic: { title: t("Generate harmony"), text: [t("Chords that carry the melody: one per chord length (\"Duration\" at the top), in the chosen style, closing with a cadence – into the chord track, in the chosen sound, one undo step. Then the progression below edits them.")] } },
+  // ------------------------------------------------ Harmony Studio (studio.ts)
+  {
+    sel: "kw-studio .st-chords",
+    topic: {
+      title: t("Harmony line"),
+      text: [
+        t("Hover over the line: chords that fit the melody there and follow the chord before are suggested – the green bar shows how well a chord carries the melody. A click on an empty spot opens the whole circle of fifths."),
+        t("The **first click** picks the chord, the **second click** further right sets where it ends – on the beat, with Shift on the sixteenth. Chords can be as long as you like."),
+        t("Drag a chord to move it, its right edge to make it longer or shorter – whatever lay there gives way, nothing else moves. A double-click picks another chord for its place, Delete removes it, a click plays it."),
+      ],
+      keys: [[t("Click, click"), t("Chord, then where it ends")], [t("Shift"), t("On the sixteenth")], [t("Double-click"), t("Another chord here")], [t("Del"), t("Remove the chord")]],
+    },
+  },
+  {
+    sel: "kw-studio .st-layer, kw-studio .st-layer-add, kw-studio .st-layer-ed",
+    topic: {
+      title: t("Instruments for the harmony"),
+      text: [
+        t("Several instruments play the chords together, each its part of them: the whole chord, the **bass**, the **top voice**, the **inner voices** or an **arpeggio** – an octave higher or lower if you like. **+ Bass**, **+ Strings**, **+ Harp arpeggio** … add one with a click."),
+        t("Their notes follow the chords: change a chord – here, in the timeline or in the Harmony window – and every instrument plays the new one, in the same undo step. Each instrument is a track of its own, so the mixer and the Sound window work for it too."),
+        t("A click on an instrument's name opens its settings: sound, volume, part, octave and a **coloratura** for its voices – a grace note, mordent, turn, trill or a run into the next chord."),
+      ],
+      keys: [[t("Click on the name"), t("Sound, part, octave, coloratura")], ["M", t("Mute")]],
+    },
+  },
+  {
+    sel: "[data-help=studio], kw-studio",
+    topic: {
+      title: t("Harmony Studio"),
+      text: [
+        t("A view of the whole window for melody and harmony only: on top the melody, right below it the chords as blocks as long as they sound, below them the instruments that play the chords. **Other tracks** shows the rest when you need it; **All tracks** goes back."),
+        t("Melody notes are green where the chord under them carries them and orange where they rub against it – a tension that wants to resolve."),
+        t("**Generate harmony** writes chords for the whole melody, in the style, chord length and sound chosen at the top – one undo step."),
+      ],
+      keys: [[t("Space"), t("Play / stop")], [t("Esc"), t("Cancel")]],
+    },
+  },
   { sel: "kw-panel[tab=harmonie] .hc-sound", topic: { title: t("Sound"), text: [t("The sound of the chord track for the generated harmony – pad, strings, choir, ocean, mist, organ or plucked. \"Sound of the track\" keeps the one it has; the \"Sound\" window shapes it further."), t("**Halo pad**, **Breathing strings** and **Fuzz wall** bring a distortion along – the \"Sound\" window shows it under **Distortion** and changes it further.")] } },
   { sel: "kw-panel[tab=harmonie] .hc-follow", topic: { title: t("Follow"), text: [t("During playback and when you set the cursor, the progression picks up the chords at that point – your own new chords stay after them.")] } },
   { sel: "kw-panel[tab=harmonie] .hc-chip", topic: { title: t("Progression"), text: [t("The chord clip as a strip – every chord as wide as it is long. A click picks one: it sounds, is selected in the track and the next chord goes after it. Drag it to move it in the order, drag its right edge to change its length – the chords after it follow. What you move in the timeline shows up here.")], keys: [[t("Delete"), t("remove the picked chord – the ones after it close up")]] } },

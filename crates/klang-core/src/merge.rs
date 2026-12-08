@@ -165,6 +165,7 @@ fn same_settings(a: Option<&Track>, b: Option<&Track>) -> bool {
                 && a.group == b.group
                 && a.pitch_semitones == b.pitch_semitones
                 && a.instrument == b.instrument
+                && a.layer == b.layer
         }
         _ => false,
     }

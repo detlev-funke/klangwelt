@@ -1,3 +1,4 @@
+use crate::layers::ChordLayer;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -221,6 +222,10 @@ pub struct Track {
     pub solo: bool,
     pub pitch_semitones: f32,
     pub instrument: Option<Instrument>,
+    /// Plays the chords of a chord track in its own way (none: `of` = 0) – its notes follow
+    /// them, see [`crate::layers`].
+    #[serde(skip_serializing_if = "ChordLayer::is_none")]
+    pub layer: ChordLayer,
     pub view: TrackView,
     /// Row height in the compact view (pixels, 0 = default).
     pub compact_height: f32,
@@ -270,6 +275,7 @@ impl Default for Track {
             solo: false,
             pitch_semitones: 0.0,
             instrument: None,
+            layer: ChordLayer::default(),
             view: TrackView::Compact,
             compact_height: 0.0,
             notes_height: 0.0,

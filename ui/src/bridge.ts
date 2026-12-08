@@ -10,6 +10,7 @@ import type {
   AddResult, ConvertResult, ConvertTarget, ImportResult, QuantizeResult, SmoothResult, SmoothStrength, VoicesAnalysis, LiveVoicesView, KeySpec, LibEntry, LibHit, LibraryInfo, ListenResult, OwnScore, PlacedChord, PlayInfo, PreviewPattern, ProjectFile, RecordResult, LiveCursor, LiveView, HarmonyLine, SongPlan, SongWritten, ClipGrid, RhythmGrid, RhythmInfo, RhythmWritten, SavedSound, ScoreView, Snapshot, SoundReport, SoundSaveResult, SuggestResult, TreeLevel, WaveView,
 } from "./types.js";
 import type { Accompaniment, AccompanyStyle, AudioDevices, AudioKind, FitChord, HistoryView, MelodyView, MergeChoices, MergeView, WrittenChords } from "./types.js";
+import type { LayerRole } from "./types.js";
 import { createMock } from "./mock.js";
 import { createWebLink } from "./web/host.js";
 import { setWebUiScale, webUiScale, webUiScaleMax, webUiScaleWorks } from "./web/viewport.js";
@@ -216,6 +217,12 @@ export interface Backend {
   /** Replaces a chord unit of a note clip in place (one undo step). */
   harmonyReplaceChord(key: KeySpec, trackId: number, clipId: number, chordId: number, chord: Chord, before: Chord | null): Promise<Snapshot>;
   harmonyPlayExample(doc: number, start: number, end: number): Promise<number>;
+  /** Voices of chords as they would be written (sounding MIDI, bass first); `before`: the chord before them. */
+  harmonyVoice(key: KeySpec, chords: Chord[], before: Chord | null): Promise<number[][]>;
+  /** A chord layer: an instrument track in `sound` playing `role` of the chords of track `of` (one undo step). */
+  harmonyLayerAdd(of: number, sound: string, role: LayerRole, octave: number, name: string): Promise<Snapshot>;
+  /** Sound of a chord track or layer (harmony or layer sound). */
+  harmonyLayerSound(trackId: number, sound: string): Promise<Snapshot>;
   /** What a melody (a track, or one of its clips) says about its key. */
   melodyView(trackId: number, clipId: number | null): Promise<MelodyView>;
   /** Chords for a melody – only a proposal, harmonyPlace writes it. Without a key: the melody's own. */
@@ -401,6 +408,9 @@ function coreBackend(link: CoreLink, platform: "desktop" | "web"): Backend {
       call("harmony_place", { key, chords, beatsPerChord, startBeats, trackId, before, mode, sound }),
     harmonyReplaceChord: (key, trackId, clipId, chordId, chord, before) => call("harmony_replace_chord", { key, trackId, clipId, chordId, chord, before }),
     harmonyPlayExample: (doc, start, end) => call("harmony_play_example", { doc, start, end }),
+    harmonyVoice: (key, chords, before) => call("harmony_voice", { key, chords, before }),
+    harmonyLayerAdd: (of, sound, role, octave, name) => call("harmony_layer_add", { of, sound, role, octave, name }),
+    harmonyLayerSound: (trackId, sound) => call("harmony_layer_sound", { trackId, sound }),
     melodyView: (trackId, clipId) => call("melody_view", { trackId, clipId }),
     melodyAccompany: (trackId, clipId, key, style, beatsPerChord) => call("melody_accompany", { trackId, clipId, key, style, beatsPerChord }),
     melodyFit: (trackId, clipId, key, style, startBeats, lengthBeats) => call("melody_fit", { trackId, clipId, key, style, startBeats, lengthBeats }),

@@ -89,17 +89,30 @@ impl Session {
         let label = cmd.label();
         let key = cmd.merge_key();
         let cur = self.history.current;
+        // layer tracks play the chords of their chord track: a change of those (or of a
+        // layer's settings) writes their notes anew in the same step – never merged
+        let watch = crate::layers::watch(&self.project, &cmd);
         let merging = merge
+            && watch.is_empty()
             && key.is_some()
             && self.gesture.as_ref().is_some_and(|(n, _)| *n == cur)
             && self.history.n(cur).merge_key == key
             && self.history.n(cur).children.is_empty()
             && !self.history.checkpoints.iter().any(|c| c.node == cur);
-        let before = (!merging).then(|| Before::of(&self.project, &cmd));
+        let before = (!merging).then(|| Before::of_also(&self.project, &cmd, watch.ids()));
         let forward = cmd.clone();
         let inverse = match apply(&mut self.project, cmd) {
             Ok(inv) => inv,
             Err(e) => {
+                self.project.next_id = next_id;
+                return Err(e);
+            }
+        };
+        let (forward, inverse) = match crate::layers::follow(&mut self.project, watch) {
+            Ok(None) => (forward, inverse),
+            Ok(Some((f, i))) => (Command::Batch { label: label.clone(), commands: vec![forward, f] }, Command::Batch { label: label.clone(), commands: vec![i, inverse] }),
+            Err(e) => {
+                let _ = apply(&mut self.project, inverse);
                 self.project.next_id = next_id;
                 return Err(e);
             }

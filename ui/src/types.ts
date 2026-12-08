@@ -252,6 +252,20 @@ export interface DistortionSpec {
 
 export type TrackView = "compact" | "notes";
 
+/** What a chord layer plays of every chord of its chord track. */
+export type LayerRole = "chord" | "bass" | "top" | "inner" | "arpeggio";
+/** A coloratura for a layer's voices (for the whole chord: its top voice). */
+export type Ornament = "none" | "grace" | "mordent" | "turn" | "trill" | "run";
+
+/** A chord layer (core: layers.rs ChordLayer): the chord track `of`, octaves up or down, arpeggio step in beats. */
+export interface ChordLayer {
+  of: Id;
+  role: LayerRole;
+  octave: number;
+  ornament: Ornament;
+  step: number;
+}
+
 export interface Track {
   id: Id;
   name: string;
@@ -268,6 +282,8 @@ export interface Track {
   solo: boolean;
   pitchSemitones: number;
   instrument: Instrument | null;
+  /** Plays the chords of a chord track in its own way (missing: no layer) – its notes follow them (core: layers.rs). */
+  layer?: ChordLayer;
   /** Group of the track (missing or 0 = none). */
   group?: Id;
   clips: Clip[];
@@ -1329,6 +1345,8 @@ export interface ProjectPatch { name?: string; tempoBpm?: number; beatsPerBar?: 
 export interface TrackPatch {
   name?: string; color?: string; gainDb?: number; pan?: number; mute?: boolean; solo?: boolean;
   pitchSemitones?: number; instrument?: Instrument; view?: TrackView; compactHeight?: number; notesHeight?: number;
+  /** Chord layer settings (`of` 0: no layer). */
+  layer?: ChordLayer;
   /** 0 = no group. */
   group?: Id;
 }

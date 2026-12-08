@@ -4,6 +4,7 @@ import { LOGO, dropdown, fitCanvas, formatBarBeat, formatTime, h, icon } from ".
 import { t } from "../i18n.js";
 import { effect } from "../signals.js";
 import { windowMenu } from "../layout.js";
+import { setStudioOpen, studioOpen } from "./studio.js";
 import { settingsMenu } from "./settings.js";
 import { fileControls, projectLabel } from "./fileops.js";
 import { act, agentPulse, chat, errorText, notify, project, run, showPanel, snapshot, status } from "../store.js";
@@ -155,6 +156,8 @@ class KwTransport extends HTMLElement {
     const sig = h("div", { class: "num", style: "display:flex;align-items:center;justify-content:center;width:52px" }, "4/4");
 
     const toggleMetronome = () => act(backend.setMetronome(!snapshot.peek()?.engine.metronome));
+    const studioBtn = h("button", { class: "btn studio-btn", "data-help": "studio", title: t("Harmony Studio: melody and harmony only, in the whole window – click again for all tracks"), onclick: () => setStudioOpen(!studioOpen.peek()) }, icon("fifths"), h("span", { class: "lbl" }, t("Studio")));
+    effect(() => studioBtn.classList.toggle("on", studioOpen.value));
     const metro = h("button", { class: "btn icon metro-btn", "data-help": "metronom", title: t("Metronome"), onclick: toggleMetronome }, icon("metronome"));
     const undoBtn = h("button", { class: "btn icon undo-btn", "data-help": "rueckgaengig", onclick: () => undo() }, icon("undo"));
     const redoBtn = h("button", { class: "btn icon redo-btn", "data-help": "wiederherstellen", onclick: () => redo() }, icon("redo"));
@@ -178,7 +181,7 @@ class KwTransport extends HTMLElement {
     const sigField = h("div", { class: "field sig-field", "data-help": "takt", title: t("Time signature of the project") }, h("label", {}, t("Time signature")), sig);
     const outWrap = deviceMenu("output", chip);
     const inWrap = deviceMenu("input", micBtn);
-    const more = this.#moreMenu({ tempoField, sigField, metro, loop, undoBtn, redoBtn, stop, outWrap, inWrap, agent, sendTempo, toggleMetronome });
+    const more = this.#moreMenu({ tempoField, sigField, metro, loop, studioBtn, undoBtn, redoBtn, stop, outWrap, inWrap, agent, sendTempo, toggleMetronome });
     this.append(
       h("div", { class: "brand", html: `${LOGO}<span>Klangwelt</span>` }),
       fileControls(),
@@ -194,6 +197,7 @@ class KwTransport extends HTMLElement {
       undoBtn,
       redoBtn,
       h("div", { class: "spacer" }),
+      studioBtn,
       windowMenu(),
       more,
       settingsMenu(),
@@ -336,7 +340,7 @@ class KwTransport extends HTMLElement {
 
   /** "⋯": the controls a narrow bar had to drop – only those that are hidden right now. */
   #moreMenu(o: {
-    tempoField: HTMLElement; sigField: HTMLElement; metro: HTMLElement; loop: HTMLElement; undoBtn: HTMLElement; redoBtn: HTMLElement;
+    tempoField: HTMLElement; sigField: HTMLElement; metro: HTMLElement; loop: HTMLElement; studioBtn: HTMLElement; undoBtn: HTMLElement; redoBtn: HTMLElement;
     stop: HTMLElement; outWrap: HTMLElement; inWrap: HTMLElement; agent: HTMLElement;
     sendTempo: (v: number) => void; toggleMetronome: () => void;
   }): HTMLElement {
@@ -397,6 +401,7 @@ class KwTransport extends HTMLElement {
       if (hidden(o.stop)) out.push(item("mi-stop", "stop", t("Stop"), () => void stopToStart()));
       if (hidden(o.metro)) out.push(item("mi-metro", "metronome", t("Metronome"), () => void o.toggleMetronome(), { on: !!snap?.engine.metronome }));
       if (hidden(o.loop)) out.push(item("mi-loop", "loop", t("Loop"), () => void toggleLoop(), { on: !!snap?.engine.loopOn }));
+      if (hidden(o.studioBtn)) out.push(item("mi-studio", "fifths", t("Harmony Studio"), () => setStudioOpen(!studioOpen.peek()), { on: studioOpen.peek() }));
       if (hidden(o.undoBtn)) {
         out.push(
           item("mi-undo", "undo", t("Undo"), () => void undo(), { disabled: !snap?.canUndo, sub: snap?.undoLabel }),

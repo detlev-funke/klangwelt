@@ -31,6 +31,7 @@ import { chordIndexAt, harmonyFocus, harmonyKey, harmonyLine, watchHarmonyLine }
 import { effect } from "../signals.js";
 import { language, plural, t } from "../i18n.js";
 import { openInLibrary } from "./library.js";
+import { setStudioOpen } from "./studio.js";
 import type { AccompanyStyle, CadencePath, Chord, ChordInfo, ChordSuggestion, FitChord, HarmonyExample, HarmonyView, KeySpec, MelodyView, Mood, Note, Snapshot, SuggestCategory, SuggestResult, Track } from "../types.js";
 
 interface SketchItem extends ChordInfo {
@@ -425,6 +426,8 @@ export function harmonyPanel(): { el: HTMLElement; update(): void } {
       h("div", { class: "hc-side" }, pathSection, h("div", { class: "hc-title" }, t("Cadences")), cadBox))) as HTMLDetailsElement;
   more.open = moreOpen();
   more.addEventListener("toggle", () => setMoreOpen(more.open));
+  const studioBtn = h("button", { class: "btn small hc-studio", title: t("Melody and harmony in the whole window: chords on a time line under the melody, suggestions when hovering") }, icon("fifths"), t("Harmony Studio"));
+  studioBtn.addEventListener("click", () => setStudioOpen(true));
   const bodyEl = h("div", { class: "hc-body" },
     melodyBox,
     sketchBox,
@@ -434,7 +437,7 @@ export function harmonyPanel(): { el: HTMLElement; update(): void } {
   const el = h(
     "div",
     { class: "harmony" },
-    h("div", { class: "hc-head" }, field(t("Key"), keySel), field(t("Duration"), durSeg), field(t("Target"), targetSel)),
+    h("div", { class: "hc-head" }, field(t("Key"), keySel), field(t("Duration"), durSeg), field(t("Target"), targetSel), studioBtn),
     bodyEl,
   );
 

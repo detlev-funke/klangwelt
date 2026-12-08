@@ -1,4 +1,5 @@
 use crate::model::{Clip, ClipSource, Id, Instrument, Note, Project, Track, TrackGroup, TrackKind, TrackView, TRACK_COLORS};
+use crate::layers::ChordLayer;
 use klang_i18n::tr;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -69,6 +70,9 @@ pub struct TrackPatch {
     /// Group of the track (0 = none).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group: Option<Id>,
+    /// Chord layer: what of the chords of which track it plays (`of` = 0: none).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layer: Option<ChordLayer>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -189,6 +193,7 @@ impl TrackPatch {
         if self.compact_height.is_some() { f.push("compactHeight") }
         if self.notes_height.is_some() { f.push("notesHeight") }
         if self.group.is_some() { f.push("group") }
+        if self.layer.is_some() { f.push("layer") }
         f.join(",")
     }
 
@@ -237,6 +242,9 @@ impl TrackPatch {
             if i.params.values().any(|v| !v.is_finite()) {
                 return invalid(tr!("Instrument parameters must be finite numbers"));
             }
+        }
+        if let Some(l) = &self.layer {
+            l.check().map_err(CoreError::Invalid)?;
         }
         Ok(())
     }
@@ -326,6 +334,7 @@ impl Command {
                 else if patch.instrument.is_some() { tr!("Change sound") }
                 else if patch.name.is_some() { tr!("Rename track") }
                 else if patch.group.is_some() { tr!("Change group") }
+                else if patch.layer.is_some() { tr!("Change the chord layer") }
                 else if patch.view.is_some() || patch.compact_height.is_some() || patch.notes_height.is_some() { tr!("Change view") }
                 else { tr!("Change track") }
             }
@@ -504,6 +513,7 @@ pub fn apply(project: &mut Project, cmd: Command) -> Result<Command, CoreError> 
         }
 
         Command::AddTrack { mut track, index } => {
+            track.layer.check().map_err(CoreError::Invalid)?;
             if track.id == Id::NEW {
                 track.id = project.alloc_id();
             } else if project.track(track.id).is_some() {
@@ -549,6 +559,9 @@ pub fn apply(project: &mut Project, cmd: Command) -> Result<Command, CoreError> 
 
         Command::SetTrack { track_id, patch } => {
             patch.validate()?;
+            if patch.layer.is_some_and(|l| l.of == track_id) {
+                return invalid(tr!("A layer plays the chords of another track"));
+            }
             if let Some(g) = patch.group.filter(|g| *g != Id::NEW) {
                 if project.group(g).is_none() {
                     return group_missing(g);
@@ -559,6 +572,9 @@ pub fn apply(project: &mut Project, cmd: Command) -> Result<Command, CoreError> 
             swap_fields!(track, patch, inv; name, color, gain_db, pan, mute, solo, pitch_semitones, view, compact_height, notes_height, group);
             if let Some(v) = patch.instrument {
                 inv.instrument = Some(track.instrument.replace(v).unwrap_or_default());
+            }
+            if let Some(v) = patch.layer {
+                inv.layer = Some(std::mem::replace(&mut track.layer, v));
             }
             Ok(Command::SetTrack { track_id, patch: inv })
         }

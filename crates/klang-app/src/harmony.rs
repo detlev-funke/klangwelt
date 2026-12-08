@@ -4,7 +4,7 @@
 
 use crate::sound;
 use crate::state::{lock, AppState, CmdResult, Snapshot};
-use klang_core::{Clip, ClipPatch, ClipSource, Command, Id, Instrument, InstrumentKind, Note, Project, Track, TrackKind, TrackPatch};
+use klang_core::{ChordLayer, Clip, ClipPatch, ClipSource, Command, Id, Instrument, InstrumentKind, LayerRole, Note, Project, Track, TrackKind, TrackPatch};
 use klang_dsp::synth::NoteSpec;
 use klang_dsp::util;
 use klang_i18n::tr;
@@ -180,6 +180,89 @@ fn voiced(chords: &[Chord], key: &Key, before: Option<Chord>) -> Vec<Vec<u8>> {
         }
         None => harmony::voice_progression(chords, Some(key), None),
     }
+}
+
+/// The voices of chords as they would be written (sounding MIDI, bass first) – `before`: the
+/// chord before them, for the connection. The Harmony Studio places them itself.
+pub fn voicings(chords: &[Chord], key: &Key, before: Option<Chord>) -> CmdResult<Vec<Vec<u8>>> {
+    if chords.len() > MAX_CHORDS {
+        return Err(tr!("At most {max} chords at once", max = MAX_CHORDS));
+    }
+    Ok(voiced(chords, key, before))
+}
+
+/// Further sounds for chord layers, besides the [`HARMONY_SOUNDS`]: a bass, harp, harpsichord,
+/// horn and woodwinds – identifier (stays German like the presets), instrument, starting points
+/// in its character field and room.
+pub const LAYER_SOUNDS: &[(&str, InstrumentKind, &str, &str)] = &[
+    ("bass", InstrumentKind::Bass, "Finger", "Studio"),
+    ("subbass", InstrumentKind::Bass, "Sub-Bass", "Studio"),
+    ("harfe", InstrumentKind::Pluck, "Harfe", "Saal"),
+    ("cembalo", InstrumentKind::Harpsichord, "8′", "Saal"),
+    ("horn", InstrumentKind::Brass, "Horn", "Saal"),
+    ("floete", InstrumentKind::Woodwind, "Flöte", "Saal"),
+    ("klarinette", InstrumentKind::Woodwind, "Klarinette", "Saal"),
+];
+
+/// The instrument of a layer sound: one of [`LAYER_SOUNDS`] or of the [`HARMONY_SOUNDS`].
+pub fn layer_sound(name: &str) -> CmdResult<Instrument> {
+    let Some((_, kind, charakter, raum)) = LAYER_SOUNDS.iter().find(|s| s.0.eq_ignore_ascii_case(name.trim())) else {
+        return harmony_sound(name);
+    };
+    let mut inst = sound::default_instrument(*kind);
+    let (x, y) = sound::field_preset(*kind, "charakter", charakter)?;
+    sound::apply_field(&mut inst, "charakter", x, y)?;
+    let (x, y) = sound::field_preset(*kind, "raum", raum)?;
+    sound::apply_field(&mut inst, "raum", x, y)?;
+    inst.preset = charakter.to_string();
+    Ok(inst)
+}
+
+/// A new chord layer: an instrument track in `sound_name` that plays `role` of the chords of
+/// track `of`, `octave`s up or down – its notes written at once (see [`klang_core::layers`]),
+/// right after the chord track and its other layers, in its group; one undo step.
+pub fn add_layer(st: &AppState, of: Id, sound_name: &str, role: LayerRole, octave: i8, name: &str) -> CmdResult<Snapshot> {
+    let inst = layer_sound(sound_name)?;
+    let (index, group) = {
+        let s = lock(&st.session)?;
+        let p = &s.project;
+        let src = p.track(of).ok_or_else(|| tr!("Track {id} not found", id = of))?;
+        if !melodic(src) {
+            return Err(tr!("\"{name}\" is not a pitched instrument track – chords can't go on drums", name = src.name));
+        }
+        if !src.layer.is_none() {
+            return Err(tr!("A layer plays the chords of another track"));
+        }
+        let last = p.tracks.iter().rposition(|t| t.id == of || t.layer.of == of).unwrap_or(p.tracks.len());
+        (last + 1, src.group)
+    };
+    let name = if name.trim().is_empty() { tr!("Chord layer") } else { name.trim().to_string() };
+    let mut track = Track::new(Id::NEW, name, TrackKind::Instrument);
+    track.instrument = Some(inst);
+    track.gain_db = match role {
+        LayerRole::Bass => -3.0,
+        LayerRole::Top => -4.0,
+        LayerRole::Arpeggio => -5.0,
+        LayerRole::Inner => -6.0,
+        LayerRole::Chord => -8.0,
+    };
+    track.group = group;
+    track.layer = ChordLayer { of, role, octave: octave.clamp(-3, 3), ..ChordLayer::default() };
+    let add = Command::AddTrack { track, index: Some(index) };
+    st.execute(Command::Batch { label: tr!("Add chord layer"), commands: vec![add] }, false)
+}
+
+/// The sound of a chord track or layer: one of the harmony or layer sounds – one undo step.
+pub fn set_layer_sound(st: &AppState, track_id: Id, sound_name: &str) -> CmdResult<Snapshot> {
+    let inst = layer_sound(sound_name)?;
+    {
+        let s = lock(&st.session)?;
+        let t = s.project.track(track_id).ok_or_else(|| tr!("Track {id} not found", id = track_id))?;
+        if !melodic(t) {
+            return Err(tr!("\"{name}\" is not a pitched instrument track – chords can't go on drums", name = t.name));
+        }
+    }
+    st.execute(Command::SetTrack { track_id, patch: TrackPatch { instrument: Some(inst), ..Default::default() } }, false)
 }
 
 fn check_len(chords: &[Chord], bpc: f64) -> CmdResult<f64> {
@@ -1033,6 +1116,40 @@ mod tests {
         // the soundscapes with a distortion bring it along; the plain ones have none
         assert_eq!(sound::distortion_of(Some(&harmony_sound("lichtkranz").unwrap())).art, 6);
         assert_eq!(sound::distortion_of(Some(&harmony_sound("pad").unwrap())).art, 0);
+    }
+
+    #[test]
+    fn chord_layers_play_a_part_of_the_chords_in_their_own_sound_and_follow_them() {
+        let st = AppState::new();
+        let key = Key { tonic: 0, minor: false, confidence: 1.0 };
+        let chords: Vec<Chord> = ["C", "a", "F", "G"].iter().map(|c| parse_chord(c, &key).expect("chord")).collect();
+        let (_, w) = write_mode(&st, None, 0.0, &chords, &key, 4.0, None, "test", false, Some("pad")).unwrap();
+        let project = || lock(&st.session).unwrap().project.clone();
+        add_layer(&st, w.track_id, "streicher", LayerRole::Top, 1, "Strings").unwrap();
+        add_layer(&st, w.track_id, "bass", LayerRole::Bass, -1, "").unwrap();
+        let p = project();
+        // right after the chord track, in the order they came; the bass in the bass sound
+        let names: Vec<&str> = p.tracks.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, [chord_track_name().as_str(), "Strings", "Chord layer"]);
+        let bass = &p.tracks[2];
+        assert_eq!((bass.instrument.as_ref().unwrap().kind, bass.layer.role, bass.layer.octave), (InstrumentKind::Bass, LayerRole::Bass, -1));
+        let ClipSource::Notes { notes, .. } = &bass.clips[0].source else { panic!("notes") };
+        assert_eq!(notes.len(), 4, "one bass note per chord");
+        let lowest: Vec<u8> = w.voicings.iter().map(|v| v[0] - 12).collect();
+        assert_eq!(notes.iter().map(|n| n.pitch).collect::<Vec<_>>(), lowest);
+        // a chord replaced: the layers follow in the same step
+        let before = project();
+        replace_chord(&st, w.track_id, w.clip_id, w.chord_ids[1], &parse_chord("e", &key).unwrap(), &key, Some(chords[0].clone())).unwrap();
+        assert_ne!(project().tracks[2].clips, before.tracks[2].clips);
+        st.undo().unwrap();
+        assert_eq!(project().tracks, before.tracks, "one undo step takes chord and layers back");
+        // another sound for a layer; an unknown one is refused
+        set_layer_sound(&st, bass.id, "subbass").unwrap();
+        assert_eq!(project().tracks[2].instrument.as_ref().unwrap().preset, "Sub-Bass");
+        assert!(set_layer_sound(&st, bass.id, "tuba").is_err());
+        assert!(LAYER_SOUNDS.iter().all(|s| layer_sound(s.0).is_ok()));
+        // no layer of a layer
+        assert!(add_layer(&st, bass.id, "pad", LayerRole::Chord, 0, "x").is_err());
     }
 
     /// A melody track with "Alle meine Entchen" (C major), one bar later than the start.

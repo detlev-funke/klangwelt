@@ -115,6 +115,9 @@ pub const COMMANDS: &[&str] = &[
     "harmony_write",
     "harmony_place",
     "harmony_replace_chord",
+    "harmony_voice",
+    "harmony_layer_add",
+    "harmony_layer_sound",
     "harmony_timeline",
     "melody_view",
     "melody_accompany",
@@ -573,6 +576,20 @@ pub fn call(st: &AppState, cmd: &str, args: &Value) -> CmdResult<String> {
         "harmony_replace_chord" => {
             let (key, track_id, clip_id, chord_id, chord, before) = args!(a; key: Key, track_id: u64, clip_id: u64, chord_id: u32, chord: Chord, before: Option<Chord>);
             json(harmony::replace_chord(st, Id(track_id), Id(clip_id), chord_id, &chord, &key, before)?)
+        }
+        // voices of chords as they would be written (Harmony Studio: it places them itself)
+        "harmony_voice" => {
+            let (key, chords, before) = args!(a; key: Key, chords: Vec<Chord>, before: Option<Chord>);
+            json(harmony::voicings(&chords, &key, before)?)
+        }
+        // a chord layer: an instrument track that plays a part of the chord track's chords
+        "harmony_layer_add" => {
+            let (of, sound, role, octave, name) = args!(a; of: u64, sound: String, role: klang_core::LayerRole, octave: i8, name: String);
+            json(harmony::add_layer(st, Id(of), &sound, role, octave, &name)?)
+        }
+        "harmony_layer_sound" => {
+            let (track_id, sound) = args!(a; track_id: u64, sound: String);
+            json(harmony::set_layer_sound(st, Id(track_id), &sound)?)
         }
         "harmony_timeline" => {
             let (key,) = args!(a; key: Option<Key>);

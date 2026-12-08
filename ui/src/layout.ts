@@ -4,6 +4,7 @@ import "./components/tracks.js";
 import "./components/timeline.js";
 import "./components/inspector.js";
 import "./components/help.js";
+import "./components/studio.js";
 import { Dock, type Layout, type PanelDef, split, stack } from "./dock.js";
 import { dropdown, h, icon } from "./dom.js";
 import { t } from "./i18n.js";

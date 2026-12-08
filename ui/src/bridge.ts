@@ -126,7 +126,8 @@ export interface Backend {
   /** Drum clip as a grid (up to 4 bars). */
   rhythmRead(trackId: number, clipId: number): Promise<ClipGrid>;
   /** Set or clear a step in the clip (one undo step). */
-  rhythmToggle(trackId: number, clipId: number, row: string, step: number, on: boolean, swing: number): Promise<Snapshot>;
+  /** One step on or off – `following`: also in the following bars that were the same there (incremental). */
+  rhythmToggle(trackId: number, clipId: number, row: string, step: number, on: boolean, swing: number, following?: boolean): Promise<Snapshot>;
   /** Change the clip's swing; `merge` = part of a slider drag. */
   rhythmSwing(trackId: number, clipId: number, swing: number, merge: boolean): Promise<Snapshot>;
   /** Write a grid: into a clip (replaces), as a new clip in a track or into a new drum track. */
@@ -206,12 +207,12 @@ export interface Backend {
   harmonyDescribe(key: KeySpec, chords: Chord[]): Promise<ChordInfo[]>;
   harmonyChords(key: KeySpec, trackId: number | null, clipId: number | null): Promise<PlacedChord[]>;
   harmonyPreview(key: KeySpec, chords: Chord[], beatsPerChord: number, trackId: number | null, before: Chord | null): Promise<number>;
-  /** Write chords; `mode` "einfuegen" makes room (everything after it moves back in all tracks), "ersetzen" overwrites. */
+  /** Write chords; `mode` "einfuegen" makes room in the target track (its chords after it move back, other tracks stay), "ersetzen" overwrites. */
   harmonyWrite(key: KeySpec, chords: Chord[], beatsPerChord: number, startBeats: number, trackId: number | null, before: Chord | null, mode?: "einfuegen" | "ersetzen"): Promise<Snapshot>;
   /** Chord progression of the whole piece with mood and breaks (harmony track of the timeline). */
   harmonyTimeline(key: KeySpec | null): Promise<HarmonyLine>;
-  /** Like harmonyWrite, and says where the chords went. */
-  harmonyPlace(key: KeySpec, chords: Chord[], beatsPerChord: number, startBeats: number, trackId: number | null, before: Chord | null, mode?: "einfuegen" | "ersetzen"): Promise<{ snapshot: Snapshot; written: WrittenChords }>;
+  /** Like harmonyWrite, and says where the chords went; `sound` (core: HARMONY_SOUNDS) gives the target track that instrument in the same undo step. */
+  harmonyPlace(key: KeySpec, chords: Chord[], beatsPerChord: number, startBeats: number, trackId: number | null, before: Chord | null, mode?: "einfuegen" | "ersetzen", sound?: string | null): Promise<{ snapshot: Snapshot; written: WrittenChords }>;
   /** Replaces a chord unit of a note clip in place (one undo step). */
   harmonyReplaceChord(key: KeySpec, trackId: number, clipId: number, chordId: number, chord: Chord, before: Chord | null): Promise<Snapshot>;
   harmonyPlayExample(doc: number, start: number, end: number): Promise<number>;
@@ -332,7 +333,7 @@ function coreBackend(link: CoreLink, platform: "desktop" | "web"): Backend {
     songWrite: (plan, replace) => call("song_write", { plan, replace }),
     rhythmInfo: () => call("rhythm_info"),
     rhythmRead: (trackId, clipId) => call("rhythm_read", { trackId, clipId }),
-    rhythmToggle: (trackId, clipId, row, step, on, swing) => call("rhythm_toggle", { trackId, clipId, row, step, on, swing }),
+    rhythmToggle: (trackId, clipId, row, step, on, swing, following = false) => call("rhythm_toggle", { trackId, clipId, row, step, on, swing, following }),
     rhythmSwing: (trackId, clipId, swing, merge) => call("rhythm_swing", { trackId, clipId, swing, merge }),
     rhythmWrite: (grid, swing, trackId, clipId, startBeats, name, sound, tempo) => call("rhythm_write", { grid, swing, trackId, clipId, startBeats, name, sound, tempo }),
     rhythmPreview: (trackId, clipId, grid, swing, sound) => call("rhythm_preview", { trackId, clipId, grid, swing, sound }),
@@ -396,8 +397,8 @@ function coreBackend(link: CoreLink, platform: "desktop" | "web"): Backend {
     harmonyWrite: (key, chords, beatsPerChord, startBeats, trackId, before, mode = "ersetzen") =>
       call("harmony_write", { key, chords, beatsPerChord, startBeats, trackId, before, mode }),
     harmonyTimeline: (key) => call("harmony_timeline", { key }),
-    harmonyPlace: (key, chords, beatsPerChord, startBeats, trackId, before, mode = "ersetzen") =>
-      call("harmony_place", { key, chords, beatsPerChord, startBeats, trackId, before, mode }),
+    harmonyPlace: (key, chords, beatsPerChord, startBeats, trackId, before, mode = "ersetzen", sound = null) =>
+      call("harmony_place", { key, chords, beatsPerChord, startBeats, trackId, before, mode, sound }),
     harmonyReplaceChord: (key, trackId, clipId, chordId, chord, before) => call("harmony_replace_chord", { key, trackId, clipId, chordId, chord, before }),
     harmonyPlayExample: (doc, start, end) => call("harmony_play_example", { doc, start, end }),
     melodyView: (trackId, clipId) => call("melody_view", { trackId, clipId }),

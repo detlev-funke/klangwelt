@@ -21,6 +21,8 @@ import { type MenuEntry, openContextMenu } from "../ctxmenu.js";
 import { dropdown, fitCanvas, formatBarBeat, h, icon } from "../dom.js";
 import { type DropTarget, audioDrag } from "../filedrop.js";
 import { fillBeatMenu } from "./rhythm.js";
+import { canPaste, copySelection, paste, pasteRepeated, setPasteTarget } from "../clipboard.js";
+import { carried, incremental, setIncremental } from "../incremental.js";
 import { fillSongMenu } from "./song.js";
 import { MOOD_COLORS, MOOD_LABELS, chordIndexAt, harmonyFocus, harmonyLaneOn, harmonyLine, watchHarmonyLine } from "../harmonyline.js";
 import {
@@ -34,7 +36,7 @@ import { RULER_H, act, clipLengthBeats, counterpointMarks, notify, rangeFocus, r
 import type { Clip, Command, Note, Project, Track, TrackGroup } from "../types.js";
 import { EXPRS, type ExprKey, exprKeysFor, exprLanes, exprValue, laneKeyFor, withExpr } from "../expression.js";
 import { addNoteAt, entry, entryGrid, entryStep, entryTrack, keyLabel, keyLabelsVersion, newNoteLength, noteValue, setEntryPosition, valueLabel } from "../noteinput.js";
-import { type HScroll, clipSpan, fmtShift, gridLabel, gridOf, hScroll, rangeGrid, rangeLabel, snapTo } from "../editmath.js";
+import { type HScroll, clipSpan, fmtShift, gridLabel, gridOf, hScroll, rangeGrid, rangeLabel, rangeWithStart, rangeWithStop, snapTo } from "../editmath.js";
 
 const WAVE_BUCKETS = 2400;
 const waves = new Map<string, Float32Array | "loading">();
@@ -108,6 +110,8 @@ const DOUBLE_TAP_PX = 28;
 const TOUCH_SLOP = 9;
 /** Height of the horizontal scrollbar at the bottom edge (pixels, as in styles.css). */
 const HBAR_H = 12;
+/** Start and stop flags of the play range in the ruler (px). */
+const FLAG_W = 9;
 
 type Drag =
   | {
@@ -360,7 +364,7 @@ class KwTimeline extends HTMLElement {
       ? t("Keyboard entry: <kbd>{first}</kbd>…<kbd>{last}</kbd> notes · <kbd>Shift</kbd> chord · <kbd>{down}</kbd> <kbd>{up}</kbd> octave · <kbd>←</kbd> <kbd>→</kbd> step · <kbd>Backspace</kbd> back · <kbd>Esc</kbd> end", {
           first: keyLabel("KeyA"), last: keyLabel("KeyK"), down: keyLabel("KeyZ"), up: keyLabel("KeyX"),
         }) + ` · ${t("<kbd>1</kbd>…<kbd>6</kbd> length: <b>{value}</b> · <kbd>.</kbd> dotted · <kbd>,</kbd> triplet · <kbd>0</kbd> auto", { value })}`
-      : t("<kbd>Space</kbd> Play · <kbd>L</kbd> Loop · <kbd>R</kbd> Record · <kbd>Ctrl</kbd>+mouse wheel Zoom · <kbd>Alt</kbd>+click Add note · <kbd>Del</kbd> Delete");
+      : `${t("<kbd>Space</kbd> Play · <kbd>L</kbd> Loop · <kbd>R</kbd> Record · <kbd>Ctrl</kbd>+mouse wheel Zoom · <kbd>Alt</kbd>+click Add note · <kbd>Del</kbd> Delete")} · ${t("<kbd>Ctrl</kbd>+<kbd>C</kbd> <kbd>V</kbd> Copy, paste")}`;
   }
 
   /** Target for dragged audio files at a position (window coordinates); null outside. */
@@ -738,13 +742,17 @@ class KwTimeline extends HTMLElement {
     return snapshot.peek()?.engine.loopRange ?? null;
   }
 
-  /** Edge of the marked range under x (±5 px): 0 = start, 1 = end. */
+  /** Edge of the marked range under x (±5 px, and its flag left of it): 0 = start, 1 = end. */
   #rangeEdgeAt(x: number): 0 | 1 | null {
     const r = snapshot.peek()?.engine.loopRange;
     if (!r) return null;
     const tol = this.#fat ? 14 : 5;
-    if (Math.abs(x - this.#beatToX(r[0])) <= tol) return 0;
-    if (Math.abs(x - this.#beatToX(r[1])) <= tol) return 1;
+    const near = (b: number) => {
+      const d = x - this.#beatToX(b);
+      return d <= tol && d >= -Math.max(tol, FLAG_W + 2);
+    };
+    if (near(r[1])) return 1;
+    if (near(r[0])) return 0;
     return null;
   }
 
@@ -1132,7 +1140,10 @@ class KwTimeline extends HTMLElement {
     } catch {
       /* ignore */
     }
-    if (d?.kind === "pan" && !d.moved) seekBeats(this.#xToBeat(e.offsetX));
+    if (d?.kind === "pan" && !d.moved) {
+      seekBeats(this.#xToBeat(e.offsetX));
+      setPasteTarget(this.#xToBeat(e.offsetX), null);
+    }
     if (d?.kind === "range") {
       // Dragging sets the range, Shift/Ctrl+click without dragging clears it
       const r: [number, number] | null = d.moved && Math.abs(d.cur - d.anchor) > 1e-6 ? [Math.min(d.anchor, d.cur), Math.max(d.anchor, d.cur)] : null;
@@ -1144,6 +1155,8 @@ class KwTimeline extends HTMLElement {
     if (d?.kind === "marquee" && d.moved) this.#marqueeSelect();
     // a tap of a finger on an empty spot clears the selection (a mouse did that on press already)
     if (d?.kind === "marquee" && !d.moved && !d.base && e.pointerType === "touch") noteSel.value = null;
+    // a click into a track: the next paste goes there
+    if (d?.kind === "marquee" && !d.moved) setPasteTarget(this.#xToBeat(d.x0), d.trackId);
     if (d?.kind === "marquee" && !d.moved && entry.peek()) {
       // keyboard entry: a click into the piano roll puts the entry position there
       const step = entryGrid();
@@ -1193,7 +1206,10 @@ class KwTimeline extends HTMLElement {
     const n = gone.size;
     noteSel.value = null;
     const label = plural(n, "Note dragged out of the track – deleted", "{n} notes dragged out of the track – deleted");
-    void run({ type: "batch", label, commands: [{ type: "setClipNotes", trackId, clipId, notes: orig.filter((_, i) => !gone.has(i)) }] }).then((ok) => {
+    const len = snapshot.peek()?.project.tracks.find((t) => t.id === trackId)?.clips.find((c) => c.id === clipId);
+    const kept = orig.filter((_, i) => !gone.has(i));
+    const notes = len?.source.type === "notes" ? carried(trackId, len.source.lengthBeats, orig, kept) : kept;
+    void run({ type: "batch", label, commands: [{ type: "setClipNotes", trackId, clipId, notes }] }).then((ok) => {
       if (ok) notify(plural(n, "Dragged out of the track: note deleted – Ctrl+Z brings it back", "Dragged out of the track: {n} notes deleted – Ctrl+Z brings them back"));
     });
   }
@@ -1203,10 +1219,11 @@ class KwTimeline extends HTMLElement {
    * whole bars: to the right (length) or to the left (start earlier, notes
    * shift by the same amount) – all one undo step.
    */
-  #commitNotes(trackId: number, clipId: number, notes: Note[], selected: Note[]): void {
+  #commitNotes(trackId: number, clipId: number, draft: Note[], selected: Note[]): void {
     const p = snapshot.peek()?.project;
     const clip = p?.tracks.find((t) => t.id === trackId)?.clips.find((c) => c.id === clipId);
     if (!p || !clip || clip.source.type !== "notes") return;
+    const notes = carried(trackId, clip.source.lengthBeats, clip.source.notes, draft);
     const span = clipSpan(notes, clip.source.lengthBeats, p.beatsPerBar, clip.startBeats);
     const shift = -span.lo;
     const moved = shift ? notes.map((n) => ({ ...n, startBeats: n.startBeats + shift })) : notes;
@@ -1253,16 +1270,22 @@ class KwTimeline extends HTMLElement {
       selection.value = { trackId: hit.track.id, clipId: clip.id };
       add(this.#audioMenu(hit.track, clip));
     }
-    if (range && (e.offsetY < RULER_H || (beat >= range[0] && beat <= range[1]))) add(this.#rangeMenu(range, p.beatsPerBar));
+    if (e.offsetY < RULER_H) {
+      add(this.#rulerMenu(range, beat, p.beatsPerBar));
+      add(this.#pasteRows(beat, null));
+    }
+    else if (range && beat >= range[0] && beat <= range[1]) add(this.#rangeMenu(range, p.beatsPerBar));
     if (hit && clip && !entries.length) {
       selection.value = { trackId: hit.track.id, clipId: clip.id };
       const melody = clip.source.type === "notes" && clip.source.notes.length > 1 && hit.track.kind === "instrument" && hit.track.instrument?.kind !== "drums";
       add([
         { heading: clip.name },
         ...(melody ? [this.#smoothRow("glaetten-clip", t("Smooth notes"), t("All notes of the clip: short fragments go into the note next to them, repeated notes of one pitch become one"), (s) => void smoothClipNotes(hit.track.id, clip.id, s))] : []),
+        { label: t("Copy clip"), hint: t("Ctrl+C"), act: "clip-kopieren", title: t("Ctrl+V then pastes it right after, again and again"), action: () => void copySelection() },
         { label: t("Delete clip"), hint: t("Del"), act: "clip-loeschen", action: () => void run({ type: "removeClip", trackId: hit.track.id, clipId: clip.id }) },
       ]);
     }
+    if (hit && !entries.length) add(this.#pasteRows(beat, hit.track.id));
     if (entries.length) openContextMenu(e.clientX, e.clientY, entries);
   }
 
@@ -1336,8 +1359,19 @@ class KwTimeline extends HTMLElement {
           action: () => void transposeSelectedNotes(Number(d)),
         })),
       }]),
-      ...(drums ? [this.#keysModeRow(track)] : this.#chordRows(track)),
+      ...(drums ? [this.#keysModeRow(track), this.#incrementalRow()] : this.#chordRows(track)),
+      { label: t("Copy"), hint: t("Ctrl+C"), act: "kopieren", title: t("Ctrl+V then pastes them right after, again and again"), action: () => void copySelection() },
       { label: t("Delete"), hint: t("Del"), act: "noten-loeschen", action: () => void deleteSelectedNotes() },
+    ];
+  }
+
+  /** Paste at the spot that was right-clicked (into that track), once or several times. */
+  #pasteRows(beat: number, trackId: number | null): MenuEntry[] {
+    if (!canPaste()) return [];
+    const here = () => setPasteTarget(beat, trackId);
+    return [
+      { label: t("Paste here"), hint: t("Ctrl+V"), act: "einfuegen-hier", action: () => { here(); void paste(); } },
+      { label: t("Paste here several times…"), hint: t("Ctrl+Shift+V"), act: "einfuegen-mehrfach", action: () => { here(); void pasteRepeated(); } },
     ];
   }
 
@@ -1376,6 +1410,18 @@ class KwTimeline extends HTMLElement {
   }
 
   /** Drum track: how the keys play (the same switch as in the track header and the Sound window). */
+  /** Incremental beats: an edit goes on into the following bars that were the same there. */
+  #incrementalRow(): MenuEntry {
+    const on = incremental.peek();
+    return {
+      label: t("Incremental"),
+      act: "inkrementell",
+      checked: on,
+      title: t("On: what you add or delete in a bar also goes into the following bars that were the same there – up to the first bar with a variation of its own"),
+      action: () => setIncremental(!on),
+    };
+  }
+
   #keysModeRow(track: Track): MenuEntry {
     const pitched = drumMode(track) === "pitch";
     return {
@@ -1399,7 +1445,28 @@ class KwTimeline extends HTMLElement {
       "sep",
       { label: t("Show analysis"), act: "analyse", action: () => void analyzeSelected() },
       { label: t("Detect tempo"), act: "tempo", title: t("Estimate the source tempo – the clip then follows the project tempo"), action: () => void detectTempo() },
+      { label: t("Copy clip"), hint: t("Ctrl+C"), act: "clip-kopieren", title: t("Ctrl+V then pastes it right after, again and again"), action: () => void copySelection() },
       { label: t("Delete clip"), hint: t("Del"), act: "clip-loeschen", action: () => void run({ type: "removeClip", trackId: track.id, clipId: c.id }) },
+    ];
+  }
+
+  /** Ruler: start and stop of the play range right there, and what a range offers. */
+  #rulerMenu(range: [number, number] | null, beat: number, bpb: number): MenuEntry[] {
+    const at = Math.max(0, snapTo(beat, rangeGrid(this.#ppb(), bpb, false)));
+    const end = snapshot.peek()?.engine.endBeats ?? 0;
+    const set = (r: [number, number]) => {
+      void act(backend.setLoopRange(r));
+      rangeFocus.value = true;
+      noteSel.value = null;
+    };
+    return [
+      { heading: range ? t("Play range: {range}", { range: rangeLabel(range[0], range[1], bpb) }) : t("Play range") },
+      { label: t("Start here"), act: "bereich-start", title: t("Playback starts here and stops at the end of the range"), action: () => set(rangeWithStart(range, at, end, bpb)) },
+      { label: t("Stop here"), act: "bereich-stopp", title: t("Playback stops here and goes back to the start of the range"), action: () => set(rangeWithStop(range, at, bpb)) },
+      ...(range ? [
+        this.#rangeMenu(range, bpb)[1]!,
+        { label: t("Clear play range"), act: "bereich-aufheben", title: t("Playback runs through the whole piece again"), action: () => void act(backend.setLoopRange(null)) },
+      ] : []),
     ];
   }
 
@@ -1771,6 +1838,14 @@ class KwTimeline extends HTMLElement {
       ctx.fillRect(x0, 0, x1 - x0, 3);
       ctx.fillRect(x0 - 1, 0, 2, RULER_H - 1);
       ctx.fillRect(x1 - 1, 0, 2, RULER_H - 1);
+      // start and stop flags, left of their lines (the bar numbers sit right of theirs): grab them to move the edge
+      ctx.beginPath();
+      ctx.moveTo(x0 - FLAG_W - 1, 4);
+      ctx.lineTo(x0 - 2, 4 + FLAG_W / 2);
+      ctx.lineTo(x0 - FLAG_W - 1, 4 + FLAG_W);
+      ctx.closePath();
+      ctx.fill();
+      if (x1 - x0 > FLAG_W + 6) ctx.fillRect(x1 - FLAG_W - 2, 5, FLAG_W - 1, FLAG_W - 1);
     }
     if (mv) {
       // new range of the moved notes or clip in the ruler

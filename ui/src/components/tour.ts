@@ -139,7 +139,7 @@ const STEPS: Step[] = [
     target: panelArea("rhythmus"),
     prepare: () => select(null),
     title: t("Rhythm"),
-    text: t("Beats for a quick start: patterns from 14 genres and a step grid – one row per drum, a click sets a hit. \"Write to track\" creates the beat."),
+    text: t("Beats for a quick start: patterns from 14 genres and a step grid – one row per drum, a click sets a hit. The first pattern or step puts the beat into a drum track right away."),
     notes: [
       { sel: ".rh-genre", text: t("Genres from house to dubstep – each with a tempo and a tip.") },
       { sel: ".rh-step", text: t("Click sets or clears a hit.") },
@@ -203,14 +203,14 @@ const STEPS: Step[] = [
     prepare: () => seekBeats(4.5),
     minWidth: 780,
     after: () => {
-      // upward: the circle on the left, history and paths to the ending on the right
+      // upward: the harmony for the melody and the progression first
       const body = document.querySelector<HTMLElement>("kw-panel[tab=harmonie] .tab-body");
       if (body) body.scrollTop = 0;
     },
     title: t("Harmony"),
-    text: t("The circle of fifths follows the playback position – here bar 2 of the demo. On the right, the paths to a cadence: multi-step cadences from the current chord; the number under each arrow is the transition probability – how often exactly this step follows in the library's pieces. Below that, the continuations by rank, also with their probability. Click plays a transition, double-click adds it."),
+    text: t("At the top, harmony for a melody: \"Generate harmony\" writes chords that carry it into the chord track, in a sound of their own – a pad or another soundscape. Below it the progression – the chord clip as a strip: drag a chord to move it, its right edge to make it longer or shorter. Then the continuations by rank, with how often they follow in the library. Circle of fifths, paths and cadences are folded away at the bottom."),
     notes: [
-      { sel: "kw-panel[tab=harmonie] .hc-paths", text: t("Paths to a cadence – under the arrows: transition probability from the library.") },
+      { sel: "kw-panel[tab=harmonie] .hc-accompany", text: t("Chords for the melody, in the chosen sound – one undo step.") },
       { sel: "kw-panel[tab=harmonie] .hc-pick", text: t("Continuation with rank – the bar shows how often it follows in the library.") },
     ],
   },

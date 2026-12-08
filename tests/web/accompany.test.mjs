@@ -97,7 +97,14 @@ test("Harmony window: the key of a melody, chords for it in the chord track, swa
   assert.match(await app.eval(() => T.$(".hc-mel-track option[value=auto]").textContent), /Melodie/);
   const melody = await melodyNotes();
 
-  // chords for the melody: one per bar, tonic first and last, units in a new chord track
+  // chords for the melody: one per bar, tonic first and last, units in a new chord track – in a
+  // sound of their own: a new chord track starts as a pad unless another sound is chosen
+  assert.equal(await app.eval(() => T.$(".hc-sound").value), "pad");
+  await app.eval(() => {
+    const s = T.$(".hc-sound");
+    s.value = "chor";
+    s.dispatchEvent(new Event("change"));
+  });
   await app.clickOn(".hc-accompany");
   const tr = await until(async () => {
     const t = await chordTrack();
@@ -106,6 +113,12 @@ test("Harmony window: the key of a melody, chords for it in the chord track, swa
   assert.equal(tr.clips.length, 1);
   assert.equal(tr.clips[0].start, 0);
   assert.equal(await app.eval(() => T.st.snapshot.peek().undoLabel), "5 Akkorde schreiben");
+  assert.deepEqual(await app.eval(() => {
+    const i = T.st.snapshot.peek().project.tracks.find((x) => x.name === "Akkorde").instrument;
+    return [i.kind, i.preset];
+  }), ["synth", "Chor"]);
+  // afterwards the window keeps the track's sound for the next harmony
+  await app.waitFor(() => T.$(".hc-sound").value === "" && /Chor/.test(T.$(".hc-sound option[value='']")?.textContent ?? ""), { what: "Klang der Spur (Chor)" });
   const prog = await until(async () => {
     const p = await progression();
     return p.length === 5 && p.every((x) => x.chord > 0) ? p : null;

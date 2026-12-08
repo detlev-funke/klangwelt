@@ -127,7 +127,7 @@ test("Harmony window: chords go straight into the track as units, the progressio
   assert.ok(tr.clips[0].notes.every((n) => n.chord > 0), "every note belongs to a chord");
   assert.match(await undoLabel(), /^2 Akkorde (einfügen|schreiben)$/);
   assert.deepEqual(await app.eval(() => T.st.selection.peek()), { trackId: tr.id, clipId: tr.clips[0].id });
-  await app.waitFor(() => T.$(".hc-sketch .hc-title .muted")?.textContent.includes("live in"), { what: "live" });
+  await app.waitFor(() => !!T.$(".hc-sketch .hc-strip"), { what: "live: the progression is the clip, as a strip" });
   // two more: appended in the same clip, the newest is the current chord
   await addSuggestion();
   await addSuggestion();
@@ -163,20 +163,19 @@ test("Harmony window: pick a chord, swap it in place, add after it, remove it", 
   assert.equal(await undoLabel(), `Akkord durch ${sugg} ersetzt`);
   let u = units((await chordTrack()).clips[0]);
   assert.deepEqual(u.map((x) => [x.id, x.start]), [[1, 0], [2, 4], [3, 8], [4, 12]]);
-  // "+" on a suggestion with chord 2 picked, overwriting: the next chord (3) is replaced by a new one after it
-  await app.clickOn(".hc-mode .seg-btn[data-mode=ersetzen]");
+  // "+" on a suggestion with chord 2 picked: in after it – the chords after it move back, in the chord track only
   p = await center(".hc-sugg .hc-plus");
   await click(p.x, p.y);
   await until(async () => units((await chordTrack()).clips[0]).some((x) => x.id === 5) || null, "neuer Akkord");
   u = units((await chordTrack()).clips[0]);
-  assert.deepEqual(u.map((x) => [x.id, x.start]), [[1, 0], [2, 4], [5, 8], [4, 12]], "overwrote what followed");
+  assert.deepEqual(u.map((x) => [x.id, x.start]), [[1, 0], [2, 4], [5, 8], [3, 12], [4, 16]], "inserted, the rest moved back");
   await app.waitFor(() => T.$(".hc-chip.cur")?.dataset.chord === "5", { what: "neuer Akkord ist aktuell" });
-  // remove the current chord
+  // remove the current chord: the ones after it close up again
   await app.clickOn(".hc-actions .hc-remove");
   await until(async () => !units((await chordTrack()).clips[0]).some((x) => x.id === 5) || null, "entfernt");
   assert.match(await undoLabel(), /^Akkord .+ entfernen$/);
-  await app.waitFor(() => T.$$(".hc-chips .hc-chip:not(.cand)").length === 3, { what: "Folge ohne ihn" });
-  await app.clickOn(".hc-mode .seg-btn[data-mode=einfuegen]");
+  assert.deepEqual(units((await chordTrack()).clips[0]).map((x) => [x.id, x.start]), [[1, 0], [2, 4], [3, 8], [4, 12]], "closed up");
+  await app.waitFor(() => T.$$(".hc-chips .hc-chip:not(.cand)").length === 4, { what: "Folge ohne ihn" });
   assert.deepEqual(app.errors, []);
 });
 
@@ -285,5 +284,55 @@ test("Harmony window: Ctrl+Z right after adding a chord – the progression foll
     const c = await chips();
     return c.length === 2 && c.every((x) => x.chord > 0) && c.some((x) => x.cur) ? c : null;
   }, "Folge ohne den zurückgenommenen Akkord", 6000);
+  assert.deepEqual(app.errors, []);
+});
+
+// ---------------------------------------------------------------- the progression as a strip
+
+/** Rectangles of the strip's chords (window pixels), in order, with their chord numbers. */
+const stripChips = () => app.eval(() => T.$$(".hc-strip .hc-unit").map((c) => {
+  c.scrollIntoView({ block: "nearest" });
+  const r = c.getBoundingClientRect();
+  return { chord: Number(c.dataset.chord), x: r.x, y: r.y + r.height / 2, w: r.width, right: r.right };
+}));
+
+test("Harmony window: the progression is a strip – a chord's edge makes it longer, dragging moves it, Delete takes it out; the chords after it follow", async () => {
+  await freshProject();
+  await addSuggestion();
+  await addSuggestion();
+  await until(async () => units((await chordTrack()).clips[0]).length === 3 || null, "drei Akkorde");
+  let s = await until(async () => {
+    const s = await stripChips();
+    return s.length === 3 ? s : null;
+  }, "Streifen mit drei Akkorden");
+  // as wide as long: three bars, three equal chords
+  assert.ok(Math.abs(s[0].w - s[2].w) < 2, JSON.stringify(s));
+  // the right edge of the first chord one bar further: two bars long, the others move back – only in this clip
+  await drag([s[0].right - 3, s[0].y], [s[0].right - 3 + s[0].w + 4, s[0].y]);
+  await until(async () => JSON.stringify(units((await chordTrack()).clips[0]).map((u) => [u.id, u.start])) === "[[1,0],[2,8],[3,12]]" || null, "länger, der Rest rückt nach");
+  assert.match(await undoLabel(), /^Akkord .+: 2 Takte$/);
+  s = await until(async () => {
+    const s = await stripChips();
+    return s.length === 3 && s[0].w > 1.6 * s[1].w ? s : null;
+  }, "breiter im Streifen");
+  // the last chord dragged in front of the first: the order changes, each keeps its length
+  await drag([s[2].x + s[2].w / 3, s[2].y], [s[0].x + 4, s[0].y]);
+  await until(async () => JSON.stringify(units((await chordTrack()).clips[0]).map((u) => [u.id, u.start])) === "[[3,0],[1,4],[2,12]]" || null, "umgeordnet");
+  assert.match(await undoLabel(), /^Akkord .+ verschieben$/);
+  await app.waitFor(() => T.$(".hc-strip .hc-chip.cur")?.dataset.chord === "3", { what: "der gezogene Akkord ist der aktuelle" });
+  // the length buttons: chord 1 back to one bar
+  let p = await center(".hc-strip .hc-chip[data-chord='1']");
+  await click(p.x, p.y);
+  await app.waitFor(() => T.$(".hc-strip .hc-chip.cur")?.dataset.chord === "1" && T.$(".hc-len .seg-btn.on")?.dataset.beats === "8", { what: "Länge 2 Takte angezeigt" });
+  await app.clickOn(".hc-len .seg-btn[data-beats='4']");
+  await until(async () => JSON.stringify(units((await chordTrack()).clips[0]).map((u) => [u.id, u.start])) === "[[3,0],[1,4],[2,8]]" || null, "wieder ein Takt");
+  // Delete on a picked chord: out of the track, the ones after it close up
+  p = await center(".hc-strip .hc-chip[data-chord='3']");
+  await click(p.x, p.y);
+  await app.key("Delete", { code: "Delete", vk: 46 });
+  await until(async () => JSON.stringify(units((await chordTrack()).clips[0]).map((u) => [u.id, u.start])) === "[[1,0],[2,4]]" || null, "entfernt, aufgerückt");
+  // one undo step each
+  await app.eval(async () => T.st.act(T.backend.undo()));
+  await until(async () => units((await chordTrack()).clips[0]).length === 3 || null, "zurück");
   assert.deepEqual(app.errors, []);
 });

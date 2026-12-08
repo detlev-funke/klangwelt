@@ -1,0 +1,22 @@
+{
+  "type": "added",
+  "title": {
+    "en": "Play range: start and stop in the ruler",
+    "de": "Abspielbereich: Start und Stopp im Zeitlineal",
+    "fr": "Plage de lecture : début et arrêt dans la règle",
+    "it": "Intervallo di riproduzione: inizio e fine nel righello",
+    "es": "Rango de reproducción: inicio y parada en la regla",
+    "nl": "Afspeelbereik: start en stop in de liniaal",
+    "pl": "Zakres odtwarzania: start i stop na linijce"
+  },
+  "text": {
+    "en": "so playback no longer has to start at the very beginning: right-click in the ruler at the top of the timeline and choose “Start here” or “Stop here”. Two flags mark the range and can be dragged; playback starts at the first, stops at the second and goes back to the start – with Loop on it repeats the range. Stop (Home) also goes back to the start of the range, and “Clear play range” lets the whole piece play again.",
+    "de": "damit es nicht immer ganz von vorne losgeht: Rechtsklick ins Lineal oben in der Zeitleiste und „Start hier“ oder „Stopp hier“ wählen. Zwei Fähnchen markieren den Bereich und lassen sich ziehen; die Wiedergabe beginnt am ersten, hält am zweiten und springt zurück an den Start – mit „Wiederholen“ läuft der Bereich in Schleife. Auch Stopp (Pos1) führt an den Anfang des Bereichs, und „Abspielbereich aufheben“ spielt wieder das ganze Stück.",
+    "fr": "pour que la lecture ne reparte plus toujours du tout début : clic droit dans la règle en haut de la timeline, puis « Début ici » ou « Arrêt ici ». Deux drapeaux marquent la plage et se déplacent à la souris ; la lecture commence au premier, s’arrête au second et revient au début – avec la boucle, la plage se répète. Stop (Origine) revient aussi au début de la plage, et « Supprimer la plage de lecture » fait de nouveau jouer tout le morceau.",
+    "it": "così la riproduzione non riparte sempre dall’inizio: clic destro nel righello in cima alla timeline e scegli «Inizio qui» o «Stop qui». Due bandierine segnano l’intervallo e si possono trascinare; la riproduzione parte dalla prima, si ferma alla seconda e torna all’inizio – con il loop l’intervallo si ripete. Anche Stop (Home) torna all’inizio dell’intervallo, e «Rimuovi l'intervallo di riproduzione» fa di nuovo suonare tutto il brano.",
+    "es": "para que la reproducción no empiece siempre desde el principio: clic derecho en la regla de arriba de la línea de tiempo y elige «Inicio aquí» o «Parada aquí». Dos banderas marcan el rango y se pueden arrastrar; la reproducción empieza en la primera, se detiene en la segunda y vuelve al inicio – con el bucle activado, el rango se repite. Stop (Inicio) también vuelve al principio del rango, y «Quitar el rango de reproducción» hace sonar de nuevo toda la pieza.",
+    "nl": "zodat het afspelen niet steeds helemaal vooraan begint: klik met rechts in de liniaal boven in de tijdlijn en kies „Start hier” of „Stop hier”. Twee vlaggetjes markeren het bereik en zijn te verslepen; het afspelen begint bij het eerste, stopt bij het tweede en gaat terug naar de start – met Herhalen aan loopt het bereik in een lus. Ook Stop (Home) gaat terug naar het begin van het bereik, en „Afspeelbereik opheffen” speelt weer het hele stuk.",
+    "pl": "żeby odtwarzanie nie zaczynało się zawsze od samego początku: kliknij prawym przyciskiem na linijce u góry osi czasu i wybierz „Start tutaj” lub „Stop tutaj”. Dwie chorągiewki zaznaczają zakres i można je przeciągać; odtwarzanie zaczyna się przy pierwszej, zatrzymuje przy drugiej i wraca na start – z włączonym powtarzaniem zakres gra w pętli. Stop (Home) też wraca na początek zakresu, a „Usuń zakres odtwarzania” znów odtwarza cały utwór."
+  },
+  "dev": "Ruler context menu (#rulerMenu: rangeWithStart/rangeWithStop in editmath.ts) sets the existing loop range via set_loop_range; flags drawn left of the range edges and hit-tested by the edge drag."
+}

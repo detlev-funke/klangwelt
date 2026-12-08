@@ -12,7 +12,7 @@ use crate::state::{lock, AppState, CmdResult, Snapshot};
 use klang_core::{Clip, ClipPatch, ClipSource, Command, Id, InstrumentKind, Note, ProjectPatch, Track, TrackKind};
 use klang_dsp::drums;
 use klang_dsp::util;
-use klang_i18n::{tid, tk, tr};
+use klang_i18n::{tid, tk, tr, trn};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -464,6 +464,22 @@ pub fn toggle(notes: &[Note], row_key: &str, step: usize, on: bool, swing: f64, 
     Ok(out)
 }
 
+/// Incremental editing: the same step in the following bars that looked like this one there
+/// before the change – up to the first bar that differs (it has a variation of its own, which
+/// stays, and so does everything after it). Each bar is the one before plus its differences.
+pub fn following_steps(notes: &[Note], row_key: &str, step: usize, steps: usize) -> Vec<usize> {
+    let (grid, _) = grid_from_notes(notes, steps);
+    let has = |s: usize| grid.rows.get(row_key).is_some_and(|v| v.contains(&s));
+    let had = has(step);
+    let mut out = Vec::new();
+    let mut s = step + STEPS_PER_BAR;
+    while s < steps && has(s) == had {
+        out.push(s);
+        s += STEPS_PER_BAR;
+    }
+    out
+}
+
 /// New swing: the drums' notes move to their step plus swing; velocity and expression stay.
 pub fn apply_swing(notes: &[Note], swing: f64) -> Vec<Note> {
     notes
@@ -531,19 +547,28 @@ impl AppState {
     }
 
     /// Set or clear a step in a drum clip (one undo step).
-    pub fn rhythm_toggle(&self, track_id: Id, clip_id: Id, row_key: &str, step: usize, on: bool, swing: f64) -> CmdResult<Snapshot> {
+    /// Sets or clears a step – `following`: also in the following bars that were the same
+    /// there (incremental editing, see [`following_steps`]).
+    pub fn rhythm_toggle(&self, track_id: Id, clip_id: Id, row_key: &str, step: usize, on: bool, swing: f64, following: bool) -> CmdResult<Snapshot> {
         let (track, _, notes, len) = drum_clip(self, track_id, clip_id)?;
         let steps = ((len / STEP_BEATS).round() as usize).max(STEPS_PER_BAR);
         if step >= steps {
             return Err(tr!("Step {step} is beyond the end of the clip ({steps} steps)", step = step + 1, steps = steps));
         }
-        let notes = toggle(&notes, row_key, step, on, swing, steps)?;
+        let more = if following { following_steps(&notes, row_key, step, steps) } else { Vec::new() };
+        let mut notes = toggle(&notes, row_key, step, on, swing, steps)?;
+        for &s in &more {
+            notes = toggle(&notes, row_key, s, on, swing, steps)?;
+        }
         let what = row(row_key).map(|r| klang_i18n::translate(r.label)).unwrap_or_else(|| row_key.to_string());
-        let label = if on {
+        let mut label = if on {
             tr!("Rhythm \"{track}\": {drum} on {step}", track = track.name, drum = what, step = step + 1)
         } else {
             tr!("Rhythm \"{track}\": {drum} removed at {step}", track = track.name, drum = what, step = step + 1)
         };
+        if !more.is_empty() {
+            label = trn!(more.len(), "{label} – and in the following bar", "{label} – and in the {n} following bars", label = label);
+        }
         self.execute(Command::Batch { label, commands: vec![Command::SetClipNotes { track_id, clip_id, notes, length_beats: None }] }, false)
     }
 
@@ -746,6 +771,41 @@ mod tests {
         let (g, p) = find_pattern(Some("house"), "").unwrap();
         assert_eq!((g.name.as_str(), p.name.as_str()), ("House", "Classic House"));
         assert!(find_pattern(Some("Polka"), "x").unwrap_err().contains("No genre"));
+    }
+
+    #[test]
+    fn incremental_a_step_goes_on_in_the_following_bars_until_one_differs() {
+        // four bars of a kick on 1 and 3, bar 3 has a variation: no kick on its 3
+        let mut grid = Grid { steps: 64, rows: BTreeMap::new() };
+        grid.rows.insert("kick".into(), vec![0, 8, 16, 24, 32, 48, 56]);
+        let notes = grid_notes(&grid, 0.0);
+        // a hi-hat (none anywhere yet) in bar 1: in every bar
+        assert_eq!(following_steps(&notes, "hhc", 2, 64), vec![18, 34, 50]);
+        // the kick on the 3 of bar 1 removed: bar 2 follows, bar 3 has its own (none) – it and bar 4 stay
+        assert_eq!(following_steps(&notes, "kick", 8, 64), vec![24]);
+        // from bar 3 on: its kick on 3 is new there, bar 4 already has it (differs) – nothing more
+        assert_eq!(following_steps(&notes, "kick", 40, 64), Vec::<usize>::new());
+        // the last bar has nothing after it
+        assert_eq!(following_steps(&notes, "kick", 48, 64), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn rhythm_toggle_following_is_one_undo_step_with_a_label_saying_so() {
+        let st = AppState::new();
+        let mut grid = Grid { steps: 64, rows: BTreeMap::new() };
+        grid.rows.insert("kick".into(), vec![0, 16, 32, 48]);
+        let w = st.rhythm_write(grid, 0.0, None, None, 0.0, "Beat", None, None, "").unwrap();
+        st.rhythm_toggle(w.track_id, w.clip_id, "clap", 4, true, 0.0, true).unwrap();
+        let claps = |st: &AppState| {
+            let s = lock(&st.session).unwrap();
+            let ClipSource::Notes { notes, .. } = &s.project.track(w.track_id).unwrap().clips[0].source else { panic!() };
+            notes.iter().filter(|n| n.pitch == drums::CLAP).map(|n| n.start_beats).collect::<Vec<_>>()
+        };
+        assert_eq!(claps(&st), vec![1.0, 5.0, 9.0, 13.0]);
+        assert_eq!(lock(&st.session).unwrap().undo_label().as_deref(), Some("Rhythm \"Drums\": Clap on 5 – and in the 3 following bars"));
+        // without: just that step
+        st.rhythm_toggle(w.track_id, w.clip_id, "clap", 20, false, 0.0, false).unwrap();
+        assert_eq!(claps(&st), vec![1.0, 9.0, 13.0]);
     }
 
     #[test]

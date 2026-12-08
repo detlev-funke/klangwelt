@@ -1,16 +1,19 @@
 // Rhythm window: drum patterns of typical genres as a quick start and
 // a step grid (16 sixteenths per bar) as an input aid.
 //
-// If a drum clip is selected, the grid shows and edits this
-// clip – every click is one undo step, a pattern replaces the content.
-// Otherwise the grid is a draft that "Write to track" creates as a clip
-// (without a drum track in a new one, with the sound of the genre).
+// The grid always is a clip in the track – there is no draft of its own: with a drum clip
+// selected it shows and edits that clip (every click one undo step, a pattern replaces the
+// content); without one, the first pattern or step starts a clip in the target track right
+// away (without a drum track a new one with the sound of the genre) and the grid edits it.
+// Incremental (a switch of this device, see incremental.ts): a step goes on into the
+// following bars that were the same there, and each bar shows what it changes against the one before.
 
 import { backend } from "../bridge.js";
 import { h, icon, setRange } from "../dom.js";
 import { plural, t } from "../i18n.js";
 import { act, errorText, notify, project, run, selection, showPanel, snapshot, status } from "../store.js";
 import { drumMode } from "../pianoroll.js";
+import { incremental, setIncremental } from "../incremental.js";
 import type { Clip, RhythmGenre, RhythmGrid, RhythmInfo, RhythmPattern, RhythmRow, Track } from "../types.js";
 
 const STEPS = 16;
@@ -128,14 +131,7 @@ export function fillBeatMenu(menu: HTMLElement, close: () => void): void {
     .catch((e) => menu.append(h("div", { class: "muted" }, errorText(e))));
 }
 
-/** Draft – is kept when the window is rebuilt. */
-const draft: { grid: RhythmGrid | null; swing: number; pattern: string | null; sound: string | null; bpm: number | null } = {
-  grid: null,
-  swing: 0,
-  pattern: null,
-  sound: null,
-  bpm: null,
-};
+
 
 export function rhythmPanel(): { el: HTMLElement; update(): void } {
   const el = h("div", { class: "rh" }, h("div", { class: "placeholder" }, t("Loading patterns…")));
@@ -171,17 +167,19 @@ export function rhythmPanel(): { el: HTMLElement; update(): void } {
   const swingVal = h("b", { class: "rh-swing-val" });
   const tempoInfo = h("span", { class: "muted rh-tempo" });
   const tempoBtn = h("button", { class: "btn small rh-tempo-btn" }) as HTMLButtonElement;
-  const targetSel = h("select", { class: "hc-select rh-target", title: t("Where \"Write to track\" puts the beat") }) as HTMLSelectElement;
+  const targetSel = h("select", { class: "hc-select rh-target", title: t("Where a new beat goes when no drum clip is selected") }) as HTMLSelectElement;
   const playBtn = h("button", { class: "btn small primary rh-play", title: t("Listen to the draft in a loop – click again to stop") }) as HTMLButtonElement;
-  const writeBtn = h("button", { class: "btn small blue rh-write", title: t("Create the draft as a clip – the grid then edits that clip") }, icon("plus"), t("Write to track")) as HTMLButtonElement;
+  const incrBox = h("input", { type: "checkbox", class: "rh-incr-box" }) as HTMLInputElement;
+  const incr = h("label", { class: "rh-incr", title: t("Incremental: a step also goes into the following bars that were the same there – each bar is the one before plus its differences (marked in the grid)") }, incrBox, t("Incremental"));
   const clearBtn = h("button", { class: "btn small ghost rh-clear", title: t("Clear all steps") }, icon("trash"), t("Clear")) as HTMLButtonElement;
   const pages = h("div", { class: "seg mini rh-pages" });
   const grid = h("div", { class: "rh-grid" });
   const moreBtn = h("button", { class: "btn ghost small rh-more", title: t("Show or hide more drums (toms, cymbals, percussion)") }) as HTMLButtonElement;
 
   const bars = () => Math.max(1, Math.round(current().steps / STEPS));
-  const current = (): RhythmGrid => (bound ? clipGrid : draft.grid) ?? { steps: STEPS, rows: {} };
-  const swing = () => (bound ? clipSwing : draft.swing);
+  /** Without a clip: an empty grid of the remembered length – the first step or pattern starts the clip. */
+  const current = (): RhythmGrid => (bound ? clipGrid : null) ?? { steps: Math.max(1, prefs().bars) * STEPS, rows: {} };
+  const swing = () => (bound ? clipSwing : 0);
   const genre = (): RhythmGenre | null => info?.genres[genreIx] ?? null;
   const tempo = () => project()?.tempoBpm ?? 120;
 
@@ -207,12 +205,7 @@ export function rhythmPanel(): { el: HTMLElement; update(): void } {
         if (ok) notify(t("Clip \"{clip}\" is now \"{pattern}\" – undo with Ctrl+Z", { clip: b.clip.name, pattern: p.name }));
       });
     } else {
-      draft.grid = resizeGrid(p.grid, n);
-      draft.swing = p.swing;
-      draft.pattern = p.name;
-      draft.sound = g.sound;
-      draft.bpm = p.bpm;
-      render();
+      void writeNew(resizeGrid(p.grid, n), p.swing, p.name, g.sound);
     }
   };
 
@@ -223,12 +216,25 @@ export function rhythmPanel(): { el: HTMLElement; update(): void } {
     const next: RhythmGrid = { steps: g.steps, rows: { ...g.rows, [row]: on ? [...list, step].sort((a, b) => a - b) : list.filter((s) => s !== step) } };
     if (!next.rows[row]!.length) delete next.rows[row];
     if (bound) {
-      clipGrid = next; // show right away, the core confirms
+      // show right away (with the following bars it reaches), the core confirms
+      const following = incremental.peek();
+      if (following) {
+        const had = list.includes(step);
+        let s = step + STEPS;
+        const cur = new Set(next.rows[row] ?? []);
+        while (s < g.steps && list.includes(s) === had) {
+          if (on) cur.add(s);
+          else cur.delete(s);
+          s += STEPS;
+        }
+        next.rows[row] = [...cur].sort((a, b) => a - b);
+        if (!next.rows[row]!.length) delete next.rows[row];
+      }
+      clipGrid = next;
       render();
-      void act(backend.rhythmToggle(bound.trackId, bound.clipId, row, step, on, clipSwing));
+      void act(backend.rhythmToggle(bound.trackId, bound.clipId, row, step, on, clipSwing, following));
     } else {
-      draft.grid = next;
-      render();
+      void writeNew(next, 0, t("Beat"), genre()?.sound ?? null);
     }
   };
 
@@ -239,7 +245,6 @@ export function rhythmPanel(): { el: HTMLElement; update(): void } {
     if (bound) {
       void act(backend.rhythmWrite(g, clipSwing, bound.trackId, bound.clipId, 0, bound.clip.name, null, null).then((w) => w.snapshot));
     } else {
-      draft.grid = g;
       render();
     }
   };
@@ -251,7 +256,8 @@ export function rhythmPanel(): { el: HTMLElement; update(): void } {
     return v && v !== "neu" ? drumTracks().find((t) => String(t.id) === v) ?? null : null;
   };
 
-  const write = async () => {
+  /** Without a clip: the first pattern or step starts one in the target track – then the grid edits it. */
+  const writeNew = async (grid: RhythmGrid, swingPct: number, name: string, sound: string | null) => {
     const p = project();
     if (!p) return;
     const target = targetTrack();
@@ -263,12 +269,12 @@ export function rhythmPanel(): { el: HTMLElement; update(): void } {
     } else {
       start = Math.floor((status.peek().positionSecs * p.tempoBpm) / 60 / bpb) * bpb;
     }
-    const name = matching()?.p.name ?? draft.pattern ?? t("Beat");
     try {
-      const w = await backend.rhythmWrite(current(), draft.swing, target?.id ?? null, null, start, name, target ? null : draft.sound, null);
+      const w = await backend.rhythmWrite(grid, swingPct, target?.id ?? null, null, start, name, target ? null : sound, null);
       snapshot.value = w.snapshot;
       selection.value = { trackId: w.trackId, clipId: w.clipId };
-      notify(t("Wrote \"{name}\" – the grid now edits this clip", { name }));
+      const where = snapshot.peek()?.project.tracks.find((x) => x.id === w.trackId)?.name ?? "";
+      notify(t("\"{name}\" is in \"{track}\" from bar {bar} – the grid edits it, Ctrl+Z takes it back", { name, track: where, bar: Math.floor(start / bpb) + 1 }));
     } catch (e) {
       notify(errorText(e), "error");
     }
@@ -287,10 +293,9 @@ export function rhythmPanel(): { el: HTMLElement; update(): void } {
       return;
     }
     const g = current();
+    if (!bound) return;
     try {
-      const secs = bound
-        ? await backend.rhythmPreview(bound.trackId, bound.clipId, null, clipSwing, null)
-        : await backend.rhythmPreview(targetTrack()?.id ?? null, null, g, draft.swing, draft.sound);
+      const secs = await backend.rhythmPreview(bound.trackId, bound.clipId, null, clipSwing, null);
       playing = { t0: performance.now(), secs, stepSecs: 60 / tempo() / 4, steps: g.steps };
       playBtn.replaceChildren(icon("stop"), t("Stop"));
       const tick = () => {
@@ -359,7 +364,17 @@ export function rhythmPanel(): { el: HTMLElement; update(): void } {
     }
     pages.hidden = nBars < 2;
     for (const b of pages.children) (b as HTMLElement).classList.toggle("on", Number((b as HTMLElement).dataset.page) === page);
-    for (const c of cells) c.el.classList.toggle("on", (g.rows[c.row] ?? []).includes(c.step));
+    // incremental: what a bar changes against the one before – a step of its own (added) or one left out
+    const diff = incremental.peek() && page > 0;
+    for (const c of cells) {
+      const list = g.rows[c.row] ?? [];
+      const here = list.includes(c.step);
+      const before = list.includes(c.step - STEPS);
+      c.el.classList.toggle("on", here);
+      c.el.classList.toggle("var-add", diff && here && !before);
+      c.el.classList.toggle("var-drop", diff && !here && before);
+      c.el.classList.toggle("var-same", diff && here && before);
+    }
     const hidden = (info?.rows ?? []).filter((r) => !r.main && !(g.rows[r.key]?.length)).length;
     moreBtn.textContent = more ? t("fewer drums") : t("more drums ({n})", { n: hidden });
     moreBtn.hidden = !more && hidden === 0;
@@ -423,7 +438,6 @@ export function rhythmPanel(): { el: HTMLElement; update(): void } {
 
   const render = () => {
     if (!info) return;
-    const g = current();
     const m = matching();
     for (const b of patternBar.children) {
       const el = b as HTMLElement;
@@ -441,8 +455,8 @@ export function rhythmPanel(): { el: HTMLElement; update(): void } {
       );
     } else {
       mode.replaceChildren(
-        h("span", { class: "rh-badge draft" }, t("Draft")),
-        h("span", {}, t("choose a pattern or tap in steps – \"Write to track\" creates a clip (or select a drum clip to edit it)")),
+        h("span", { class: "rh-badge draft" }, t("New")),
+        h("span", {}, t("no drum clip selected – a pattern or a step starts one in the track right away (target on the right), or select a drum clip to edit it")),
       );
     }
     // Bars
@@ -452,7 +466,7 @@ export function rhythmPanel(): { el: HTMLElement; update(): void } {
     if (!swingDragging) setRange(swingIn, swing());
     swingVal.textContent = `${Math.round(swing())} %`;
     // Tempo
-    const bpm = m?.p.bpm ?? (bound ? null : draft.bpm);
+    const bpm = m?.p.bpm ?? null;
     tempoInfo.textContent = t("Project {bpm} BPM", { bpm: Math.round(tempo()) });
     tempoBtn.hidden = !bpm || Math.round(bpm) === Math.round(tempo());
     if (bpm) {
@@ -460,7 +474,7 @@ export function rhythmPanel(): { el: HTMLElement; update(): void } {
       tempoBtn.dataset.bpm = String(bpm);
       tempoBtn.title = t("Set the project tempo to {bpm} BPM – typical for this pattern", { bpm });
     }
-    // Target (draft only)
+    // Target (without a clip: where the first pattern or step goes)
     const tracks = drumTracks();
     const opts = [...tracks.map((tr) => [String(tr.id), t("New clip in \"{track}\"", { track: tr.name })] as const), ["neu", t("New drum track")] as const];
     const sig = opts.map((o) => o.join(":")).join("|");
@@ -474,8 +488,10 @@ export function rhythmPanel(): { el: HTMLElement; update(): void } {
       : opts[0]![0];
     if (targetSel.value !== want) targetSel.value = want;
     targetSel.hidden = !!bound;
-    writeBtn.hidden = !!bound;
-    writeBtn.disabled = !Object.keys(g.rows).length;
+    playBtn.disabled = !bound;
+    clearBtn.disabled = !bound;
+    incrBox.checked = incremental.peek();
+    el.classList.toggle("rh-incremental", incrBox.checked);
     renderGrid();
   };
 
@@ -502,8 +518,6 @@ export function rhythmPanel(): { el: HTMLElement; update(): void } {
         clipSwing = v;
         void act(backend.rhythmSwing(bound.trackId, bound.clipId, v, swingMerge));
         swingMerge = true;
-      } else {
-        draft.swing = v;
       }
     });
     swingIn.addEventListener("change", () => {
@@ -518,38 +532,29 @@ export function rhythmPanel(): { el: HTMLElement; update(): void } {
     targetSel.addEventListener("change", () => (targetChoice = targetSel.value));
     playBtn.replaceChildren(icon("play"), t("Listen"));
     playBtn.addEventListener("click", () => void play());
-    writeBtn.addEventListener("click", () => void write());
+    incrBox.addEventListener("change", () => {
+      setIncremental(incrBox.checked);
+      render();
+    });
     clearBtn.addEventListener("click", () => {
       const empty = { steps: current().steps, rows: {} };
       if (bound) void act(backend.rhythmWrite(empty, clipSwing, bound.trackId, bound.clipId, 0, bound.clip.name, null, null).then((w) => w.snapshot));
-      else {
-        draft.grid = empty;
-        draft.pattern = null;
-        render();
-      }
     });
     moreBtn.addEventListener("click", () => {
       more = !more;
       setPref("more", more);
       render();
     });
-    if (!draft.grid) {
-      const g0 = info!.genres[0]!;
-      const p0 = g0.patterns[0]!;
-      draft.grid = resizeGrid(p0.grid, Math.max(1, pf.bars) * STEPS);
-      draft.pattern = p0.name;
-      draft.sound = g0.sound;
-      draft.bpm = p0.bpm;
-    }
     el.replaceChildren(
       h("div", { class: "rh-top" }, genreBar, patternBar, about),
       mode,
       h("div", { class: "rh-ctl" },
         barsSeg,
         h("label", { class: "rh-swing-box" }, t("Swing"), swingIn, swingVal),
+        incr,
         tempoInfo, tempoBtn,
         h("span", { class: "rh-gap" }),
-        targetSel, writeBtn, playBtn, clearBtn),
+        targetSel, playBtn, clearBtn),
       pages,
       grid,
       h("div", { class: "rh-foot" }, moreBtn, h("span", { class: "hint" }, t("Click sets or clears a step · bright columns = beats 1 2 3 4 · click a drum to hear it"))),

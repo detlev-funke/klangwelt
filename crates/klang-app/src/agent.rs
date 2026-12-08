@@ -638,14 +638,14 @@ fn tools(packs: &[&'static str]) -> Vec<Tool> {
         tool("write_chords", "Write chords",
             "Voices a chord progression in four parts (chorale style: smooth voice leading, no parallel fifths and octaves, leading tones rise, sevenths fall) \
              and writes it as notes – into trackId or into the track \"Chords\" (created if needed). If a note clip already lies there at startBeats, \
-             the notes in this range are replaced, otherwise a new clip is created. With mode 'einfuegen' (insert), room is made at startBeats: \
-             everything from there on moves back by the length of the chords in all tracks. One undo step. \
+             the notes in this range are replaced, otherwise a new clip is created. With mode 'einfuegen' (insert), room is made at startBeats \
+             in the target track: its chords from there on move back by the length of the new ones, the other tracks stay. One undo step. \
              preview: true also plays the progression.",
             schema(json!({ "chords": chords_arg.clone(), "key": key_arg.clone(),
                 "startBeats": { "type": "number", "minimum": 0, "description": "Start in beats (default 0)" },
                 "beatsPerChord": { "type": "number", "minimum": 0.25, "maximum": 32, "description": "Duration per chord in beats (default: one bar)" },
                 "trackId": id, "preview": { "type": "boolean" },
-                "mode": { "enum": ["ersetzen", "einfuegen"], "description": "ersetzen (default): replace the notes in the range of the target track; einfuegen: make room, everything after it moves back" } }), &["chords"]), false),
+                "mode": { "enum": ["ersetzen", "einfuegen"], "description": "ersetzen (default): replace the notes in the range of the target track; einfuegen: make room in the target track, its chords after it move back (other tracks stay)" } }), &["chords"]), false),
         tool("replace_chord", "Replace a chord",
             "Replaces one chord unit of a note clip (its notes share `chord` = chordId, see analyze_harmony → einheiten or write_chords → chordIds) \
              with another chord, voiced anew in four parts at the same place and length. One undo step.",
@@ -2524,7 +2524,7 @@ impl<S: AgentShell> Agent<S> {
                 let start = args.get("startBeats").and_then(Value::as_f64).unwrap_or(0.0);
                 let label = tr!("Agent · Chords {chords}", chords = names.join(" – "));
                 let insert = args.get("mode").and_then(Value::as_str) == Some("einfuegen");
-                let (_, w) = harmony::write_mode(&st, track, start, &chords, &key.key, bpc, None, &label, insert)?;
+                let (_, w) = harmony::write_mode(&st, track, start, &chords, &key.key, bpc, None, &label, insert, None)?;
                 self.changed("write_chords", label);
                 if args.get("preview").and_then(Value::as_bool).unwrap_or(false) {
                     harmony::preview(&st, Some(w.track_id), &chords, &key.key, bpc, None)?;
@@ -2581,7 +2581,7 @@ impl<S: AgentShell> Agent<S> {
                 if args.get("write").and_then(Value::as_bool).unwrap_or(true) && !chords.is_empty() {
                     let label = tr!("Agent · Chords for the melody");
                     let start = a.slots[0].start_beats;
-                    let (_, w) = harmony::write_mode(&st, target, start, &chords, &a.key.key, a.beats_per_chord, None, &label, false)?;
+                    let (_, w) = harmony::write_mode(&st, target, start, &chords, &a.key.key, a.beats_per_chord, None, &label, false, None)?;
                     self.changed("harmonize_melody", label);
                     r["ok"] = json!(true);
                     r["trackId"] = json!(w.track_id);

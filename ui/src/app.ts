@@ -8,6 +8,7 @@ import { helpKey, initHelp } from "./components/help.js";
 import { deleteSelection, redo, stopToStart, toggleLoop, togglePlay, toggleRecord, transposeSelectedNotes, undo } from "./actions.js";
 import { noteSel } from "./pianoroll.js";
 import { handleEntryKey } from "./noteinput.js";
+import { copySelection, paste, pasteRepeated } from "./clipboard.js";
 import { backend } from "./bridge.js";
 import { initLibrary } from "./components/library.js";
 import { initFileDrop } from "./filedrop.js";
@@ -55,6 +56,12 @@ window.addEventListener("keydown", (e) => {
   } else if (mod && e.key.toLowerCase() === "y") {
     e.preventDefault();
     void redo();
+  } else if (mod && !e.altKey && e.key.toLowerCase() === "c") {
+    // notes, a time range or a clip – text selected on the page stays the browser's to copy
+    if (!window.getSelection()?.toString() && copySelection()) e.preventDefault();
+  } else if (mod && !e.altKey && e.key.toLowerCase() === "v") {
+    e.preventDefault();
+    void (e.shiftKey ? pasteRepeated() : paste());
   } else if (!mod && e.key.toLowerCase() === "r") {
     void toggleRecord();
   } else if (!mod && !e.altKey && e.key.toLowerCase() === "l") {

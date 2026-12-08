@@ -118,7 +118,7 @@ class KwTransport extends HTMLElement {
     if (this.childElementCount) return;
 
     const play = h("button", { class: "btn big primary", title: t("Play / pause (Space)"), onclick: () => togglePlay() }, icon("play"));
-    const stop = h("button", { class: "btn big stop-btn", title: t("Stop – back to the start, including the view (Home)"), onclick: () => stopToStart() }, icon("stop"));
+    const stop = h("button", { class: "btn big stop-btn", title: t("Stop – back to the start (of the play range, if there is one), including the view (Home)"), onclick: () => stopToStart() }, icon("stop"));
     const loop = h("button", { class: "btn icon loop-btn", "data-help": "wiederholen", onclick: () => void toggleLoop() }, icon("loop"));
     const rec = h("button", { class: "btn big rec", title: t("Record from the microphone (R)"), onclick: () => toggleRecord() }, icon("record"));
 
@@ -273,7 +273,7 @@ class KwTransport extends HTMLElement {
         : snap.engine.loopOn
           ? t("Loop on (L) – back to the start at the end of the piece")
           : t("Loop off (L) – back to the start at the end of the piece");
-      loop.title = `${loopState}\n${t("Select a range: drag in the ruler with Shift or Ctrl")}`;
+      loop.title = `${loopState}\n${t("Play range: right-click in the ruler (Start here, Stop here), or drag in it with Shift or Ctrl")}`;
       const e = snap.engine;
       chip.classList.toggle("warn", !e.available || !!e.outputNotice);
       const outWhich = e.outputChoice ? t("selected") : t("System default");

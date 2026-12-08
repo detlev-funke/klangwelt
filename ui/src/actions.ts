@@ -7,6 +7,7 @@ import {
 import { KEYS_MODE, drumMode, heightDraft, heightLimits, noteKey, noteSel, refitPitch, rowHeight } from "./pianoroll.js";
 import { withExpr } from "./expression.js";
 import { playheadMoved } from "./noteinput.js";
+import { carried } from "./incremental.js";
 import { clipSpan, gridLabel, rangeLabel } from "./editmath.js";
 import { language, plural, t } from "./i18n.js";
 import { smoothLabel, smoothLevel } from "./smoothing.js";
@@ -75,7 +76,10 @@ export function deleteSelectedNotes(): boolean {
   const s = selectedNotesClip();
   if (!s) return false;
   noteSel.value = null;
-  void run({ type: "setClipNotes", trackId: s.trackId, clipId: s.clipId, notes: s.notes.filter((n) => !s.keys.has(noteKey(n))) });
+  const len = findClip(project(), { trackId: s.trackId, clipId: s.clipId })?.clip;
+  const kept = s.notes.filter((n) => !s.keys.has(noteKey(n)));
+  const notes = len?.source.type === "notes" ? carried(s.trackId, len.source.lengthBeats, s.notes, kept) : kept;
+  void run({ type: "setClipNotes", trackId: s.trackId, clipId: s.clipId, notes });
   return true;
 }
 
@@ -301,13 +305,24 @@ async function guarded(fn: () => Promise<unknown>): Promise<void> {
 
 export const togglePlay = () => guarded(() => backend.transport("toggle"));
 
-/** Stop: halt and go to the start – playhead and view. */
+/** Stop: halt and go to the start – of the play range if one is set – playhead and view. */
 export const stopToStart = () =>
   guarded(async () => {
     if (status.peek().playing) await backend.transport("stop");
-    await backend.transport("rewind");
-    viewport.update((v) => ({ ...v, scrollX: 0 }));
-    playheadMoved(0);
+    const from = snapshot.peek()?.engine.loopRange?.[0] ?? 0;
+    if (from > 0) {
+      await backend.seek((from * 60) / (project()?.tempoBpm ?? 120));
+      // the range start in view (a little room before it), the view stays when it is already there
+      viewport.update((v) => {
+        const x = from * v.pxPerBeat - v.scrollX;
+        const width = document.querySelector("kw-timeline")?.clientWidth ?? 800;
+        return x >= 0 && x < width - 40 ? v : { ...v, scrollX: Math.max(0, from * v.pxPerBeat - 48) };
+      });
+    } else {
+      await backend.transport("rewind");
+      viewport.update((v) => ({ ...v, scrollX: 0 }));
+    }
+    playheadMoved(from);
   });
 
 /** Loop: at the end of the piece (or the selected range) start again from the beginning. */

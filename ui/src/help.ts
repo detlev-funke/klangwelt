@@ -29,6 +29,7 @@ const ruler: HelpTopic = {
   text: [
     t("Bars and beats of the timeline. Dragging moves the view, a click sets the playback position."),
     t("With Shift or Ctrl you select a **time range**: Space then plays exactly that (looped if loop is on), the export can write just that range, and the agent is told about it with every message."),
+    t("A right-click in the ruler sets this **play range** without dragging: **Start here** and **Stop here**. Playback starts at the flag ▶ and stops at ■ (Stop goes back to ▶) – drag a flag to move it."),
     t("**Del** deletes the selected time range from all tracks: everything after it moves up, clips crossing the edges are split or shortened (recordings too) – a single undo step."),
     t("When harmony is shown, the lower band displays the chords in the colors of their mood – red edges are harmonic breaks."),
   ],
@@ -39,7 +40,7 @@ const ruler: HelpTopic = {
     [t("Drag edge"), t("Adjust the time range")],
     [t("Shift + click"), t("Clear the time range")],
     [t("Del"), t("Delete the time range from all tracks (the rest moves up)")],
-    [t("Right-click"), t("Menu: delete time range, clear selection")],
+    [t("Right-click"), t("Menu: start here, stop here, delete time range, clear")],
   ],
 };
 
@@ -65,6 +66,9 @@ const lanes: HelpTopic = {
     [t("Double-click on audio"), t("Open analysis")],
     [t("Del"), t("Delete selection – after selecting a time range: remove it from all tracks")],
     ["↑ / ↓", t("move selected notes by a semitone (Shift: octave)")],
+    [t("Ctrl + C"), t("Copy the selected notes (a chord as a whole), the time range or the clip")],
+    [t("Ctrl + V"), t("Paste right after the copy – again and again; after a click into a track or the ruler: there")],
+    [t("Ctrl + Shift + V"), t("Paste several times in a row (asks how many)")],
     [t("Right-click"), t("Menu: quantize, transpose, convert, delete")],
     [t("Drag a file in"), t("Insert an audio file as a track")],
   ],
@@ -102,7 +106,7 @@ const panelTopics: Record<string, HelpTopic> = {
   rhythmus: {
     title: t("\"Rhythm\" window"),
     text: [
-      t("Drum patterns of typical genres and a step grid: one row per drum, 16 sixteenths per bar. Without a selected drum clip, the grid is a draft that \"Write to track\" creates; with a clip selected, every click edits that clip."),
+      t("Drum patterns of typical genres and a step grid: one row per drum, 16 sixteenths per bar. Without a selected drum clip, the first pattern or step starts one in the drum track chosen on the right (or in a new track with the genre's sound); with a clip selected, every click edits that clip."),
     ],
   },
   song: {
@@ -140,9 +144,11 @@ const panelTopics: Record<string, HelpTopic> = {
   harmonie: {
     title: t("Harmony (circle of fifths)"),
     text: [
-      t("Helps you write chord progressions. The circle shows major on the outside, minor in the middle, diminished on the inside; the best continuations carry rank numbers and arrows in the colors of their mood."),
-      t("Live with the track: clicking a suggestion plays the transition, double-clicking puts it straight into the track as a chord you can move as a whole – **Insert** makes room, **Overwrite** replaces what follows. With a chord clip selected, the progression is that clip: click a chord to pick it, the next one goes after it, \"↻ instead of …\" swaps it."),
+      t("Harmony for a melody and chord progressions of your own. At the top, **Generate harmony** finds chords that carry the melody (style simple … jazz, one per chord length) and writes them into the chord track in a sound of their own – a pad, strings, choir or another soundscape."),
+      t("The progression is the chord clip itself – the selected one, otherwise the one in the chord track at the playhead – as a strip in which every chord is as wide as it is long. A click picks a chord, dragging moves it in the order, its right edge makes it longer or shorter; the chords after it follow. Every change is one undo step and shows up in the timeline at once."),
+      t("Suggestions: a click plays the transition, a double-click puts it in after the picked chord – the chord track makes room, nothing else moves. Folded away at the bottom, **Circle of fifths, paths and cadences**: the circle (major outside, minor in the middle, diminished inside, the best continuations with rank and arrows in the colors of their mood), paths to a cadence and cadence templates."),
     ],
+    keys: [[t("Drag a chord"), t("move it in the progression")], [t("Drag its right edge"), t("longer or shorter (Shift: in sixteenths)")], [t("Delete"), t("remove the picked chord – the ones after it close up")]],
   },
   agent: {
     title: t("\"Agent\" window"),
@@ -263,11 +269,11 @@ const ENTRIES: Entry[] = [
 
   // ------------------------------------------------ Rhythm
   { sel: ".rh-genre", topic: { title: t("Genre"), text: [t("Typical patterns of a style with tempo, recommended swing and a tip. A click shows the genre's patterns.")] } },
-  { sel: ".rh-pattern", topic: { title: t("Pattern"), text: [t("Loads the pattern into the grid – as a draft or, if a drum clip is selected, as the clip's new content.")] } },
+  { sel: ".rh-pattern", topic: { title: t("Pattern"), text: [t("Puts the pattern in: as the new content of the selected drum clip, otherwise as a new clip in the target track.")] } },
   { sel: ".rh-step", topic: { title: t("Step"), text: [t("A click sets or clears a hit. The bright columns are beats 1 2 3 4. Klangwelt adds the accents itself (loud backbeat, quiet ghost notes).")] } },
   { sel: ".rh-label", topic: { title: t("Drum"), text: [t("A click plays the drum.")] } },
   { sel: ".rh-swing", topic: { title: t("Swing"), text: [t("Delays every second sixteenth – from straight to heavily swung.")] } },
-  { sel: ".rh-write", topic: { title: t("Write to track"), text: [t("Creates the draft as a clip: after the last clip of a drum track, or in a new track with the genre's sound.")] } },
+  { sel: ".rh-target", topic: { title: t("Target"), text: [t("Without a selected drum clip, the first pattern or step starts a clip here: after the last clip of a drum track, or in a new track with the genre's sound.")] } },
 
   // ------------------------------------------------ Song
   { sel: ".song-tpl", topic: { title: t("Template"), text: [t("Loads a style's structure, tempo, key and chords into the editor. Tracks are only written by \"Generate song\".")] } },
@@ -283,9 +289,10 @@ const ENTRIES: Entry[] = [
   { sel: "canvas.lib-roll", topic: { title: t("Score notes"), text: [t("All voices of the selected score.")], keys: [[t("Mouse wheel"), t("scroll")], [t("Ctrl + mouse wheel"), t("zoom")], [t("middle mouse button"), t("drag")]] } },
 
   // ------------------------------------------------ Harmony
-  { sel: "kw-panel[tab=harmonie] .hc-mode", topic: { title: t("Insert or overwrite"), text: [t("**Insert** makes room: everything from that point on moves later in all tracks by the length of the new chords. **Overwrite** replaces what follows in the target track.")] } },
+  { sel: "kw-panel[tab=harmonie] .hc-accompany", topic: { title: t("Generate harmony"), text: [t("Chords that carry the melody: one per chord length (\"Duration\" at the top), in the chosen style, closing with a cadence – into the chord track, in the chosen sound, one undo step. Then the progression below edits them.")] } },
+  { sel: "kw-panel[tab=harmonie] .hc-sound", topic: { title: t("Sound"), text: [t("The sound of the chord track for the generated harmony – pad, strings, choir, ocean, mist, organ or plucked. \"Sound of the track\" keeps the one it has; the \"Sound\" window shapes it further.")] } },
   { sel: "kw-panel[tab=harmonie] .hc-follow", topic: { title: t("Follow"), text: [t("During playback and when you set the cursor, the progression picks up the chords at that point – your own new chords stay after them.")] } },
-  { sel: "kw-panel[tab=harmonie] .hc-chip", topic: { title: t("Progression"), text: [t("The chords so far – with a chord clip selected, exactly its chords. A click picks one: it sounds, is selected in the track and the next chord goes after it. Moving chords in the track reorders them here.")] } },
+  { sel: "kw-panel[tab=harmonie] .hc-chip", topic: { title: t("Progression"), text: [t("The chord clip as a strip – every chord as wide as it is long. A click picks one: it sounds, is selected in the track and the next chord goes after it. Drag it to move it in the order, drag its right edge to change its length – the chords after it follow. What you move in the timeline shows up here.")], keys: [[t("Delete"), t("remove the picked chord – the ones after it close up")]] } },
   { sel: "kw-panel[tab=harmonie] .hc-pick", topic: { title: t("Continuation"), text: [t("A suggestion with scale degree, function and reasoning. Click plays the transition, double-click (or \"+\") puts it into the track after the current chord. The dot in front shows the mood.")] } },
   { sel: "kw-panel[tab=harmonie] .hc-legend", topic: { title: t("Moods"), text: [t("resolving (green), tense (orange), surprising (pink), bright and dark – hover over a mood to highlight only its transitions.")] } },
   { sel: "kw-panel[tab=harmonie] .hc-circle", topic: { title: t("Circle of fifths"), text: [t("Major outside, minor in the middle, diminished inside; the key's chords are colored. The best continuations show a rank and an arrow.")], keys: [[t("Click"), t("preview transition")], [t("Double-click"), t("into the track")]] } },

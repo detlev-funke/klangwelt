@@ -1,26 +1,28 @@
-// "Harmony" window: circle of fifths with continuations to try out.
-// A click on a chord (in the circle or in the list) previews the transition
-// from the last chord of the progression; double-click or "+" adopts it.
-// Suggestions come from functional harmony (Rust core) and, if
-// a library with chord statistics is loaded, carry their frequency there along with
-// example passages to listen to and open.
-// Transitions are colored by mood (resolving, tense, surprising, bright,
-// dark - legend below the circle). "Paths to a cadence" shows multi-step
-// cadences from the current chord; hovering over one draws the path numbered
-// into the circle, a click pins it.
-// Live with the track: every chord added goes straight into the track as a chord unit
-// (its notes move together, see Note.chord) – one undo step each. With a clip of chord
-// units selected, the progression is that clip: a click on a chord picks it (also in the
-// timeline), "+" places the next chord after it, "↻" swaps it, and whatever is moved in
-// the timeline shows up here at once. Without one, the progression follows the playhead
-// (the chords of the piece up to that point) and the first chord added starts a clip
-// in the target track – inserting (everything after it moves back) or replacing what follows.
-// "Accompany a melody": the key of a melody track (candidates, notes outside the key,
-// modulations), "Chords for the melody" writes chords that carry it (style: simple … jazz)
-// as chord units – then the progression edits them live, and for the picked chord it shows
-// which chords fit the melody there.
+// "Harmony" window, from top to bottom:
+// "Harmony for the melody": the key of a melody track (candidates, notes outside the key,
+// modulations); "Generate harmony" writes chords that carry it (style: simple … jazz, one
+// per chord length) as chord units into the chord track, in a sound of its own (a pad or
+// another soundscape) – one undo step.
+// "Progression": the chord clip itself – the selected one, otherwise the one in the chord
+// track at the playhead. A strip as long as the chords are: a click picks a chord (also in
+// the timeline), dragging a chord moves it in the order, dragging its right edge makes it
+// longer or shorter – the chords after it follow (only in that clip). Every change is one
+// undo step and shows up in the timeline at once, and the other way round. For the picked
+// chord it shows which chords fit the melody there. Without a chord clip the progression
+// follows the playhead (the chords of the piece up to that point) and the first chord added
+// starts a clip in the target track.
+// "Continuations": a click on a chord previews the transition from the picked chord,
+// double-click or "+" puts it in after it (the chord track makes room, nothing else moves).
+// Suggestions come from functional harmony (Rust core) and, if a library with chord
+// statistics is loaded, carry their frequency there along with example passages.
+// "More" (folded, remembered on this device): the circle of fifths with arrows colored by
+// mood (resolving, tense, surprising, bright, dark – legend below it), multi-step "Paths to
+// a cadence" from the picked chord (hover draws them into the circle, a click pins them)
+// and cadence templates.
 
 import { backend } from "../bridge.js";
+import { chordUnits, moveChord, removeChord, resizeChord } from "../chordstrip.js";
+import { fmtShift } from "../editmath.js";
 import { chordName, keyText } from "../spelling.js";
 import { h, icon } from "../dom.js";
 import { act, errorText, findClip, notify, project, run, selection, snapshot, status } from "../store.js";
@@ -92,14 +94,45 @@ const st = {
   group: 0,
   /** Progression picks up the harmony at the playhead */
   follow: true,
-  /** Writing: make room (everything after it moves back) or replace what follows */
-  insertMode: "einfuegen" as "einfuegen" | "ersetzen",
+  /** "New progression": no chord clip bound until the first chord of the new one is written */
+  fresh: false,
   /** Index of the current chord in the progression (null = the last) – suggestions continue from it */
   current: null as number | null,
   /** Accompaniment: the melody track (null = automatic) and how rich the chords get */
   melodyTrack: null as number | null,
   style: "einfach" as AccompanyStyle,
+  /** Sound for the generated harmony (core: HARMONY_SOUNDS); "" = the track's own; null = not chosen yet */
+  sound: null as string | null,
 };
+
+/** Sounds for the harmony (core: harmony.rs, HARMONY_SOUNDS): identifier, name, explanation. */
+const SOUNDS: Array<[string, string, string]> = [
+  ["pad", t("Pad"), t("warm synthesizer surface in a hall")],
+  ["streicher", t("Strings"), t("string section from the synthesizer, in a hall")],
+  ["chor", t("Choir"), t("voices on \"ah\", in a church")],
+  ["ozean", t("Ocean"), t("wide, slowly moving soundscape")],
+  ["nebel", t("Mist"), t("shimmering, far-away soundscape")],
+  ["orgel", t("Organ"), t("flute stops, in a church")],
+  ["zupf", t("Plucked"), t("guitar-like, close by")],
+];
+
+/** "More" (circle of fifths, paths, cadences) open – a setting of this device. */
+const MORE_KEY = "klangwelt.harmonie.mehr";
+function moreOpen(): boolean {
+  try {
+    return localStorage.getItem(MORE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+function setMoreOpen(on: boolean): void {
+  try {
+    if (on) localStorage.setItem(MORE_KEY, "1");
+    else localStorage.removeItem(MORE_KEY);
+  } catch {
+    // storage blocked: until the page is closed
+  }
+}
 
 /** Tracks that can carry a melody: pitched instrument tracks with notes, not the chord track. */
 function melodyTracks(): Track[] {
@@ -162,15 +195,28 @@ function targetTrackId(): number | null {
   return typeof st.target === "number" && melodicTracks().some((t) => t.id === st.target) ? st.target : null;
 }
 
-/** The note clip the progression shows and edits live: the selected clip, if it holds chord units. */
+/**
+ * The note clip the progression shows and edits live: the selected clip, if it holds chord
+ * units – otherwise the chord clip of the target track (the chord track) at the playhead, or
+ * the last one before it, or its first.
+ */
 function boundClip(): { trackId: number; clipId: number } | null {
   const sel = selection.peek();
   const line = harmonyLine.peek();
-  if (!sel?.clipId) return null;
   // just written: bound already, before the timeline's harmony knows the clip
-  if (awaiting && awaiting.trackId === sel.trackId && awaiting.clipId === sel.clipId) return awaiting;
+  if (awaiting && awaiting.trackId === sel?.trackId && awaiting.clipId === sel.clipId) return awaiting;
   if (!line) return null;
-  return line.groups.some((g) => g.trackId === sel.trackId && g.clipId === sel.clipId) ? { trackId: sel.trackId, clipId: sel.clipId } : null;
+  if (sel?.clipId && line.groups.some((g) => g.trackId === sel.trackId && g.clipId === sel.clipId)) return { trackId: sel.trackId, clipId: sel.clipId };
+  if (st.fresh) return null;
+  const p = project();
+  const trackId = targetTrackId() ?? melodicTracks().find((x) => isChordTrack(x.name))?.id;
+  const track = p?.tracks.find((x) => x.id === trackId);
+  if (!p || !track) return null;
+  const clips = track.clips.filter((c) => line.groups.some((g) => g.trackId === track.id && g.clipId === c.id)).sort((a, b) => a.startBeats - b.startBeats);
+  if (!clips.length) return null;
+  const beat = (status.peek().positionSecs * p.tempoBpm) / 60;
+  const clip = clips.filter((c) => c.startBeats <= beat + 1e-6).at(-1) ?? clips[0]!;
+  return { trackId: track.id, clipId: clip.id };
 }
 
 /** The clip chords were just written into (until its chord units show up in the harmony line). */
@@ -296,8 +342,8 @@ export function harmonyPanel(): { el: HTMLElement; update(): void } {
     harmonyKey.value = st.keyChoice;
     void loadView();
   });
-  const durSeg = h("div", { class: "seg mini", title: t("Duration per chord when playing and writing") });
-  for (const [bars, label] of [[0.5, t("½ bar")], [1, t("1 bar")], [2, t("2 bars")]] as const) {
+  const durSeg = h("div", { class: "seg mini hc-dur", title: t("Length of new chords – also the rhythm of a generated harmony; drag a chord's edge in the progression for its own length") });
+  for (const [bars, label] of [[0.25, t("¼ bar")], [0.5, t("½ bar")], [1, t("1 bar")], [2, t("2 bars")]] as const) {
     const b = h("button", { class: "seg-btn" }, label);
     b.dataset.v = String(bars);
     b.addEventListener("click", () => {
@@ -307,7 +353,7 @@ export function harmonyPanel(): { el: HTMLElement; update(): void } {
     b.classList.toggle("on", bars === st.barsPerChord);
     durSeg.append(b);
   }
-  const targetSel = h("select", { class: "hc-select", title: t("Where \"Write to track\" puts the chords") });
+  const targetSel = h("select", { class: "hc-select", title: t("Where new chords go – the chord track or another instrument track") });
   targetSel.addEventListener("change", () => {
     st.target = targetSel.value === "akkorde" ? "akkorde" : Number(targetSel.value);
   });
@@ -361,41 +407,33 @@ export function harmonyPanel(): { el: HTMLElement; update(): void } {
     });
     styleSeg.append(b);
   }
+  const soundSel = h("select", { class: "hc-select hc-sound", title: t("Sound of the chord track for the generated harmony – a pad or another soundscape under the melody") }) as HTMLSelectElement;
+  soundSel.addEventListener("change", () => {
+    st.sound = soundSel.value;
+  });
   const pathSection = h("div", { class: "hc-pathsec" },
     h("div", { class: "hc-title", title: t("Multi-step cadences from the current chord – the best path for each cadence type, plus a longer one where available.\nHover: show in the circle · Click: pin") }, t("Paths to a cadence"), pathFrom),
     pathBox);
-  const left = h("div", { class: "hc-left" }, circleBox, legend, pathSection);
-  const side = h("div", { class: "hc-side" },
-    sketchBox,
+  // "More": circle of fifths with its legend on the left, paths and cadences beside it (narrow: below)
+  const more = h("details", { class: "hc-more" },
+    h("summary", { title: t("The circle of fifths with the moods of the transitions, paths to a cadence and cadence templates") }, t("Circle of fifths, paths and cadences")),
+    h("div", { class: "hc-more-body" },
+      h("div", { class: "hc-left" }, circleBox, legend),
+      h("div", { class: "hc-side" }, pathSection, h("div", { class: "hc-title" }, t("Cadences")), cadBox))) as HTMLDetailsElement;
+  more.open = moreOpen();
+  more.addEventListener("toggle", () => setMoreOpen(more.open));
+  const bodyEl = h("div", { class: "hc-body" },
     melodyBox,
+    sketchBox,
     h("div", { class: "hc-title" }, t("Continuations"), libLine),
     suggBox,
-    h("div", { class: "hc-title" }, t("Cadences")),
-    cadBox);
-  const bodyEl = h("div", { class: "hc-body" }, left, side);
+    more);
   const el = h(
     "div",
     { class: "harmony" },
     h("div", { class: "hc-head" }, field(t("Key"), keySel), field(t("Duration"), durSeg), field(t("Target"), targetSel)),
     bodyEl,
   );
-  // Wide (two columns): the paths to a cadence on the right below the progression - on the left
-  // circle and legend stay alone and stay put while scrolling. Narrow: below the circle.
-  const placePaths = () => {
-    const wide = getComputedStyle(bodyEl).gridTemplateColumns.trim().split(/\s+/).length > 1;
-    if (wide && pathSection.parentElement !== side) side.insertBefore(pathSection, sketchBox.nextSibling);
-    else if (!wide && pathSection.parentElement !== left) left.append(pathSection);
-    el.classList.toggle("hc-wide", wide);
-  };
-  let placeQueued = false;
-  new ResizeObserver(() => {
-    if (placeQueued) return;
-    placeQueued = true;
-    requestAnimationFrame(() => {
-      placeQueued = false;
-      placePaths();
-    });
-  }).observe(el);
 
   // ------------------------------------------------------------ Data
 
@@ -469,9 +507,32 @@ export function harmonyPanel(): { el: HTMLElement; update(): void } {
     void loadView();
   }
 
+  /** The track new chords go to, if it exists: the chosen one, otherwise the chord track. */
+  function harmonyTrack(): Track | undefined {
+    const id = targetTrackId();
+    return melodicTracks().find((x) => (id != null ? x.id === id : isChordTrack(x.name)));
+  }
+
+  /** The sound for a generated harmony: the chosen one; unchosen a pad – unless the track already has its own. */
+  function chosenSound(): string {
+    return st.sound ?? (harmonyTrack() ? "" : "pad");
+  }
+
+  function renderSound(): void {
+    const track = harmonyTrack();
+    const preset = track?.instrument?.preset;
+    const own = preset && preset !== "standard" ? t("Sound of the track ({sound})", { sound: t(preset) }) : t("Sound of the track");
+    const want = chosenSound();
+    soundSel.replaceChildren(
+      ...(track || want === "" ? [h("option", { value: "" }, own)] : []),
+      ...SOUNDS.map(([v, label, tip]) => h("option", { value: v, title: tip }, label)));
+    soundSel.value = want;
+  }
+
   /**
    * Chords for the melody, straight into the target track (or "Chords", never the melody's own
-   * track) as chord units over the whole melody – one undo step; the progression then edits them.
+   * track) as chord units over the whole melody, in the chosen sound – one undo step; the
+   * progression then edits them.
    */
   async function accompanyMelody(): Promise<void> {
     const id = melodyTrackId();
@@ -485,8 +546,10 @@ export function harmonyPanel(): { el: HTMLElement; update(): void } {
       const first = a.slots[0];
       if (!first) return;
       const target = targetTrackId() === id ? null : targetTrackId();
-      const r = await backend.harmonyPlace(a.key, a.slots.map((s) => s.chord), bpc, first.startBeats, target, null, "ersetzen");
+      const r = await backend.harmonyPlace(a.key, a.slots.map((s) => s.chord), bpc, first.startBeats, target, null, "ersetzen", chosenSound() || null);
       snapshot.value = r.snapshot;
+      st.sound = null;
+      st.fresh = false;
       // the key the chords are in stays – otherwise the estimate would reinterpret them
       st.keyChoice = { tonic: a.key.tonic, minor: a.key.minor };
       harmonyKey.value = st.keyChoice;
@@ -575,14 +638,16 @@ export function harmonyPanel(): { el: HTMLElement; update(): void } {
     } else {
       infos = [...st.sketch.filter((x) => !x.fixed), ...steps];
       const lastFixed = st.sketch.filter((x) => x.fixed && x.startBeats != null).at(-1);
-      start = lastFixed ? nextStart(lastFixed) : Math.floor((status.peek().positionSecs * bpm) / 60 / bpb) * bpb;
+      start = lastFixed ? nextStart(lastFixed) : freshStart(Math.floor((status.peek().positionSecs * bpm) / 60 / bpb) * bpb);
       before = lastFixed?.chord ?? null;
       trackId = targetTrackId();
     }
     const chords = infos.map((x) => x.chord);
     try {
-      const r = await backend.harmonyPlace(currentKey(), chords, bpc, start, trackId, before, st.insertMode);
+      // always inserting: the chords after it in the track move back, nothing else moves
+      const r = await backend.harmonyPlace(currentKey(), chords, bpc, start, trackId, before, "einfuegen");
       snapshot.value = r.snapshot;
+      st.fresh = false;
       pendingChord = r.written.chordIds.at(-1) ?? null;
       pendingUntil = performance.now() + 2000;
       const fresh = !live;
@@ -613,6 +678,18 @@ export function harmonyPanel(): { el: HTMLElement; update(): void } {
     }
   }
 
+  /**
+   * Where a new progression begins: at the bar of the playhead – unless a clip of the track the
+   * chords go to lies there, then after the last of its clips (a clip of its own, nothing moves).
+   */
+  function freshStart(bar: number): number {
+    const track = harmonyTrack();
+    const len = (c: { source: { type: string; lengthBeats?: number } }) => (c.source.type === "notes" ? c.source.lengthBeats ?? 0 : 0);
+    if (!st.fresh || !track?.clips.some((c) => c.startBeats <= bar + 1e-6 && bar < c.startBeats + len(c) - 1e-6)) return bar;
+    const bpb = beatsPerBar();
+    return Math.ceil(Math.max(...track.clips.map((c) => c.startBeats + len(c))) / bpb - 1e-6) * bpb;
+  }
+
   /** Bound clip: the current chord becomes `info` – same place and length. */
   async function replaceCurrent(info: ChordInfo): Promise<void> {
     const b = boundClip();
@@ -625,17 +702,17 @@ export function harmonyPanel(): { el: HTMLElement; update(): void } {
     await act(backend.harmonyReplaceChord(currentKey(), b.trackId, b.clipId, c.chordId, info.chord, before));
   }
 
-  /** Bound clip: removes the current chord from the track; otherwise drops the last new chord. */
+  /** Bound clip: removes the current chord from the track – the chords after it close up; otherwise drops the last new chord. */
   function back(): void {
     const b = boundClip();
     const c = cur();
     if (b && c?.chordId != null) {
       const clip = findClip(project(), b)?.clip;
       if (clip?.source.type !== "notes") return;
-      const notes = clip.source.notes.filter((n) => n.chord !== c.chordId);
+      const r = removeChord(clip.source.notes, c.chordId, clip.source.lengthBeats, beatsPerBar());
       const prev = st.sketch[curIndex() - 1];
       pendingChord = prev?.chordId ?? null;
-      void run({ type: "batch", label: t("Remove chord {name}", { name: chordName(c.name) }), commands: [{ type: "setClipNotes", trackId: b.trackId, clipId: b.clipId, notes }] });
+      void run({ type: "batch", label: t("Remove chord {name}", { name: chordName(c.name) }), commands: [{ type: "setClipNotes", trackId: b.trackId, clipId: b.clipId, notes: r.notes, lengthBeats: r.length }] });
       return;
     }
     const last = st.sketch.at(-1);
@@ -829,54 +906,262 @@ export function harmonyPanel(): { el: HTMLElement; update(): void } {
   let flashFrom = -1;
   let flashTimer = 0;
 
+  /** A drag in the strip just ended: the click of the same release doesn't pick. */
+  let dragged = false;
+  const endDrag = () => {
+    dragged = true;
+    setTimeout(() => (dragged = false), 0);
+  };
+  /** A chord is being dragged or resized: the strip isn't rebuilt under the pointer. */
+  let stripBusy = false;
+  let stripStale = false;
+
   function chip(item: SketchItem, i: number, isCur: boolean, live: boolean): HTMLElement {
     const b = h("button", {
       class: `hc-chip${item.fixed ? " fixed" : ""}${isCur ? " last cur" : ""}${flashFrom >= 0 && i >= flashFrom ? " new" : ""}`,
-      title: `${chordName(item.name)} · ${item.roman} · ${item.function} – ${item.role}${item.fixed ? `\n${t("already in the track")}` : ""}\n${live ? t("Click: pick it – listen, select it in the track, the next chord follows it") : t("Click: listen")}`,
-      onclick: () => (live ? pick(i) : void preview([item.chord], 0.5)),
+      title: `${chordName(item.name)} · ${item.roman} · ${item.function} – ${item.role}${item.fixed ? `\n${t("already in the track")}` : ""}\n${live ? t("Click: pick it – listen, select it in the track, the next chord follows it\nDrag: move it in the progression · its right edge: longer or shorter · Delete: remove it") : t("Click: listen")}`,
+      onclick: () => {
+        if (dragged) return;
+        if (live) pick(i);
+        else void preview([item.chord], 0.5);
+      },
     }, h("b", {}, chordName(item.name)), h("span", {}, item.roman));
     b.dataset.i = String(i);
     if (item.chordId != null) b.dataset.chord = String(item.chordId);
     return b;
   }
 
+  /** The bound clip with its chord units (positions in the clip). */
+  function boundNotes(b: { trackId: number; clipId: number } | null) {
+    const clip = b ? findClip(project(), b)?.clip : undefined;
+    if (!b || clip?.source.type !== "notes") return null;
+    return { b, notes: clip.source.notes, length: clip.source.lengthBeats, units: chordUnits(clip.source.notes) };
+  }
+
+  /** Length in bars and beats: "1 bar 2 beats". */
+  const lenText = (beats: number) => fmtShift(beats, beatsPerBar()).replace(/^[+−]/, "");
+
+  /** Bound clip: chord `item` to place `to` of the order – the others close up behind it (one undo step). */
+  async function moveTo(item: SketchItem, i: number, to: number): Promise<void> {
+    const d = boundNotes(boundClip());
+    if (!d || item.chordId == null || to === i) return;
+    st.current = i;
+    const notes = moveChord(d.notes, item.chordId, to);
+    await run({ type: "batch", label: t("Move chord {name}", { name: chordName(item.name) }), commands: [{ type: "setClipNotes", trackId: d.b.trackId, clipId: d.b.clipId, notes }] });
+  }
+
+  /** Bound clip: chord `item` gets `length` beats – the chords after it follow (one undo step). */
+  async function setLength(item: SketchItem, i: number, length: number): Promise<void> {
+    const d = boundNotes(boundClip());
+    if (!d || item.chordId == null) return;
+    st.current = i;
+    const r = resizeChord(d.notes, item.chordId, length, d.length, beatsPerBar());
+    await run({ type: "batch", label: t("Chord {name}: {length}", { name: chordName(item.name), length: lenText(length) }), commands: [{ type: "setClipNotes", trackId: d.b.trackId, clipId: d.b.clipId, notes: r.notes, lengthBeats: r.length }] });
+  }
+
+  /** Strip: a chord dragged sideways goes to another place in the order. */
+  function draggable(c: HTMLElement, item: SketchItem, i: number, strip: HTMLElement): void {
+    c.addEventListener("keydown", (e) => {
+      if (e.key !== "Delete" && e.key !== "Backspace") return;
+      e.preventDefault();
+      e.stopPropagation();
+      st.current = i;
+      back();
+    });
+    c.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || item.chordId == null || (e.target as HTMLElement).closest(".hc-grip")) return;
+      const x0 = e.clientX;
+      const others = [...strip.querySelectorAll<HTMLElement>(".hc-unit")].filter((o) => o !== c);
+      let moving = false;
+      let to = i;
+      const mark = () => {
+        for (const o of others) o.classList.remove("drop-before", "drop-after");
+        if (to < others.length) others[to]?.classList.add("drop-before");
+        else others.at(-1)?.classList.add("drop-after");
+      };
+      const move = (ev: PointerEvent) => {
+        const dx = ev.clientX - x0;
+        if (!moving && Math.abs(dx) < 5) return;
+        if (!moving) {
+          moving = true;
+          stripBusy = true;
+          c.classList.add("dragging");
+        }
+        c.style.transform = `translateX(${dx}px)`;
+        const k = others.findIndex((o) => {
+          const r = o.getBoundingClientRect();
+          return ev.clientX < r.left + r.width / 2;
+        });
+        to = k < 0 ? others.length : k;
+        mark();
+      };
+      const up = () => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        window.removeEventListener("pointercancel", up);
+        if (!moving) return;
+        endDrag();
+        stripBusy = false;
+        c.style.transform = "";
+        c.classList.remove("dragging");
+        for (const o of others) o.classList.remove("drop-before", "drop-after");
+        if (to !== i) void moveTo(item, i, to);
+        else if (stripStale) renderSketch();
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+      window.addEventListener("pointercancel", up);
+    });
+  }
+
+  /** Strip: the right edge of a chord – dragged, the chord gets longer or shorter (whole beats, Shift: sixteenths). */
+  function grip(c: HTMLElement, item: SketchItem, i: number, length: number, strip: HTMLElement): HTMLElement {
+    const g = h("i", { class: "hc-grip", title: t("Drag: make the chord longer or shorter – the chords after it follow (Shift: in sixteenths)") });
+    g.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || item.chordId == null) return;
+      e.preventDefault();
+      e.stopPropagation();
+      // the strip stands still while dragging: every chord keeps its width, this one follows the pointer
+      const kids = [...strip.children] as HTMLElement[];
+      const widths = kids.map((k) => k.getBoundingClientRect().width);
+      kids.forEach((k, j) => {
+        k.style.flex = "none";
+        k.style.width = `${widths[j]}px`;
+      });
+      const w0 = c.getBoundingClientRect().width;
+      const perBeat = w0 / Math.max(0.25, length);
+      const x0 = e.clientX;
+      const tag = c.querySelector("span");
+      let want = length;
+      stripBusy = true;
+      c.classList.add("resizing");
+      const move = (ev: PointerEvent) => {
+        const grid = ev.shiftKey ? 0.25 : 1;
+        want = Math.max(grid, Math.round((length + (ev.clientX - x0) / perBeat) / grid) * grid);
+        c.style.width = `${Math.max(24, w0 + (want - length) * perBeat)}px`;
+        if (tag) tag.textContent = lenText(want);
+      };
+      const up = () => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        window.removeEventListener("pointercancel", up);
+        endDrag();
+        stripBusy = false;
+        c.classList.remove("resizing");
+        if (Math.abs(want - length) > 1e-6) void setLength(item, i, want);
+        else renderSketch();
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+      window.addEventListener("pointercancel", up);
+    });
+    return g;
+  }
+
+  /** The bound clip as a strip: every chord as wide as it is long, rests as gaps. */
+  function strip(ci: number): HTMLElement {
+    const box = h("div", { class: "hc-chips hc-strip" });
+    const d = boundNotes(boundClip());
+    const unitOf = new Map((d?.units ?? []).map((u) => [u.id, u]));
+    let lastEnd: number | null = null;
+    st.sketch.forEach((s, i) => {
+      const u = s.chordId != null ? unitOf.get(s.chordId) : undefined;
+      const length = u ? u.end - u.start : Math.max(0.25, s.lengthBeats ?? 1);
+      if (u && lastEnd != null && u.start - lastEnd > 0.01) {
+        const gap = h("i", { class: "hc-gap", title: t("Rest: {length}", { length: lenText(u.start - lastEnd) }) });
+        gap.style.flexGrow = String(u.start - lastEnd);
+        box.append(gap);
+      }
+      const c = chip(s, i, i === ci, true);
+      c.classList.add("hc-unit");
+      c.style.flexGrow = String(length);
+      c.dataset.len = String(length);
+      c.append(grip(c, s, i, length, box));
+      draggable(c, s, i, box);
+      box.append(c);
+      if (u) lastEnd = u.end;
+    });
+    return box;
+  }
+
+  /** Length buttons for the picked chord: a beat, half a bar, a bar, two bars. */
+  function lengthSeg(item: SketchItem | undefined, i: number): HTMLElement | null {
+    const d = boundNotes(boundClip());
+    const u = item?.chordId != null ? d?.units.find((x) => x.id === item.chordId) : undefined;
+    if (!item || !u) return null;
+    const bpb = beatsPerBar();
+    const now = u.end - u.start;
+    const seg = h("div", { class: "seg mini hc-len", title: t("Length of the picked chord – the chords after it follow") });
+    const seen = new Set<number>();
+    for (const [beats, label] of [[1, plural(1, "{n} beat", "{n} beats")], [bpb / 2, t("½ bar")], [bpb, t("1 bar")], [2 * bpb, t("2 bars")]] as const) {
+      if (seen.has(beats) || beats < 1) continue;
+      seen.add(beats);
+      const b = h("button", { class: `seg-btn${Math.abs(now - beats) < 0.01 ? " on" : ""}`, onclick: () => void setLength(item, i, beats) }, label);
+      b.dataset.beats = String(beats);
+      seg.append(b);
+    }
+    return seg;
+  }
+
   function renderSketch(): void {
+    if (stripBusy) {
+      stripStale = true;
+      return;
+    }
+    stripStale = false;
     const b = boundClip();
     const live = !!b;
     const ci = curIndex();
     const curItem = cur();
-    const items = st.sketch.map((s, i) => chip(s, i, i === ci, live));
-    const arrows: Node[] = [];
-    items.forEach((c, i) => {
-      if (i) arrows.push(h("i", { class: "hc-to" }, "→"));
-      arrows.push(c);
-    });
+    const cand: Node[] = [];
     if (st.candidate) {
       const c = st.candidate;
       const after = curItem ? chordName(curItem.name) : "";
-      arrows.push(h("i", { class: "hc-to" }, "→"),
+      cand.push(h("i", { class: "hc-to" }, "→"),
         h("span", { class: "hc-chip cand", title: `${chordName(c.name)} · ${c.roman} · ${c.function} – ${c.role}` }, h("b", {}, chordName(c.name)), h("span", {}, c.roman),
           h("button", { class: "btn small blue hc-add", title: curItem ? t("Into the track after {chord} (or double-click)", { chord: after }) : t("Into the track (or double-click)"), onclick: () => accept(c) }, t("+ Add")),
           live && curItem?.chordId != null
             ? h("button", { class: "btn small hc-swap", title: t("Put it in the track instead of {chord} – same place and length", { chord: after }), onclick: () => void replaceCurrent(c) }, `↻ ${t("instead of {chord}", { chord: after })}`)
             : null));
     }
+    let chips: HTMLElement[];
+    if (live) {
+      // the row for a tried chord is always there – a click on a suggestion doesn't move the list below
+      chips = [strip(ci), h("div", { class: "hc-chips hc-cand-row" }, ...(cand.length ? cand : [h("span", { class: "muted" }, t("Click a suggestion: hear it after the picked chord here – double-click: put it in"))]))];
+    } else {
+      const row: Node[] = [];
+      st.sketch.forEach((s, i) => {
+        if (i) row.push(h("i", { class: "hc-to" }, "→"));
+        row.push(chip(s, i, i === ci, false));
+      });
+      chips = [h("div", { class: "hc-chips" }, ...row, ...cand)];
+    }
     const trackName = b ? project()?.tracks.find((x) => x.id === b.trackId)?.name ?? "" : "";
     const canBack = live ? curItem?.chordId != null : !!st.sketch.length && !st.sketch.at(-1)!.fixed;
+    // a chord of the strip had the keyboard focus: the new one of the same chord gets it
+    const focused = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>(".hc-strip .hc-unit")?.dataset.chord;
     const sel = selection.peek();
     const selClip = findClip(project(), sel)?.clip;
-    const canGroup = !live && !!sel && selClip?.source.type === "notes" && selClip.source.notes.length > 1 && melodicTracks().some((x) => x.id === sel.trackId);
+    const selBound = !!b && !!sel && sel.trackId === b.trackId && sel.clipId === b.clipId;
+    const canGroup = !selBound && !!sel && selClip?.source.type === "notes" && selClip.source.notes.length > 1 && !selClip.source.notes.some((n) => n.chord) && melodicTracks().some((x) => x.id === sel.trackId);
     sketchBox.replaceChildren(
       h("div", { class: "hc-title" }, t("Progression"),
-        h("span", { class: "muted" }, ` – ${live ? t("live in \"{track}\": click a chord to pick it, double-click a suggestion to add it after", { track: trackName }) : t("Click a chord: hear the transition, double-click: add")}`)),
-      h("div", { class: "hc-chips" }, ...arrows),
+        h("span", { class: "muted" }, ` – ${live ? t("the clip in \"{track}\": click picks a chord, dragging moves it, its edge changes the length", { track: trackName }) : t("Click a chord: hear the transition, double-click: add")}`)),
+      ...chips,
+      // what fits the melody under the picked chord: right below it
+      ...(live ? [fitsBox] : []),
       h("div", { class: "hc-actions" },
         h("button", { class: "btn small", title: t("Play the whole progression"), onclick: () => st.sketch.length && void preview(st.sketch.map((s) => s.chord), st.barsPerChord) }, icon("play"), t("Progression")),
         live
           ? h("button", { class: "btn small hc-remove", title: t("Remove the picked chord from the track"), disabled: !canBack, onclick: back }, icon("undo"), t("Remove chord"))
           : h("button", { class: "btn small", title: t("Remove last chord"), disabled: !canBack, onclick: back }, icon("undo"), t("Back")),
+        live ? lengthSeg(curItem, ci) : null,
         h("button", { class: "btn small ghost", title: live ? t("Start a new progression (the chords stay in the track)") : t("Start over (with the tonic)"), onclick: () => {
-          if (live) selection.value = null;
+          if (live) {
+            st.fresh = true;
+            awaiting = null;
+            selection.value = null;
+          }
           st.sketch = [];
           st.current = null;
           st.candidate = null;
@@ -884,32 +1169,15 @@ export function harmonyPanel(): { el: HTMLElement; update(): void } {
           void loadView();
         } }, live ? t("New progression") : t("Clear")),
         live ? null : h("button", { class: "btn small", title: t("Read chords from the selected clip (with nothing selected: from all instrument tracks)"), onclick: () => void fromTracks() }, icon("clip"), t("Read from track")),
-        canGroup ? h("button", { class: "btn small hc-group-clip", title: t("Notes of the selected clip that start together become chords – movable as units and edited live here"), onclick: () => void groupClip() }, t("Group chords")) : null,
-        modeSeg()),
+        canGroup ? h("button", { class: "btn small hc-group-clip", title: t("Notes of the selected clip that start together become chords – movable as units and edited live here"), onclick: () => void groupClip() }, t("Group chords")) : null),
       h("div", { class: "hint hc-live" }, live
-        ? t("Every chord goes straight into the track – one undo step each; moving a chord in the track reorders it here.")
+        ? t("Every change goes straight into the track – one undo step each; what you move in the timeline shows up here.")
         : t("New chords go straight into the target track as chords you can move as a whole.")),
       h("label", { class: "check small hc-follow", title: t("During playback and when you set the cursor, the progression picks up the chords at that position (your own new chords stay)") },
         followBox(), t("follows playback position")),
     );
+    if (focused) sketchBox.querySelector<HTMLElement>(`.hc-strip .hc-unit[data-chord="${focused}"]`)?.focus({ preventScroll: true });
     void loadFits();
-  }
-
-  function modeSeg(): HTMLElement {
-    const seg = h("div", { class: "seg mini hc-mode", title: t("How \"Write to track\" places the new chords") });
-    for (const [m, label, tip] of [
-      ["einfuegen", t("Insert"), t("Make room: everything after it shifts later in all tracks")],
-      ["ersetzen", t("Overwrite"), t("overwrite what follows in the target track")],
-    ] as const) {
-      const b = h("button", { class: `seg-btn${st.insertMode === m ? " on" : ""}`, title: tip }, label);
-      b.dataset.mode = m;
-      b.addEventListener("click", () => {
-        st.insertMode = m;
-        renderSketch();
-      });
-      seg.append(b);
-    }
-    return seg;
   }
 
   function followBox(): HTMLInputElement {
@@ -1258,9 +1526,10 @@ export function harmonyPanel(): { el: HTMLElement; update(): void } {
     if (v?.pentatonic) info.push(t("pentatonic – five notes carry the line, many chords fit"));
     if (v && v.outOfKey > 0) info.push(plural(v.outOfKey, "a note outside the key: {notes}", "{n} notes outside the key: {notes}", { notes: v.foreign.map((n) => chordName(n)).join(", ") }));
     if (v && v.windows.length) info.push(t("modulates: {path}", { path: v.windows.map((w) => t("bars {from}–{to} {key}", { from: w.fromBar, to: w.toBar, key: keyName(w.key) })).join(" → ") }));
+    renderSound();
     melodyBox.replaceChildren(
-      h("div", { class: "hc-title" }, t("Accompany a melody"), h("span", { class: "muted" }, ` – ${t("its key and chords that carry it")}`)),
-      h("div", { class: "hc-mel-row" }, field(t("Melody"), melSel), field(t("Style"), styleSeg)),
+      h("div", { class: "hc-title" }, t("Harmony for the melody"), h("span", { class: "muted" }, ` – ${t("its key and chords that carry it, in a sound of their own")}`)),
+      h("div", { class: "hc-mel-row" }, field(t("Melody"), melSel), field(t("Style"), styleSeg), field(t("Sound"), soundSel)),
       id == null
         ? h("div", { class: "hint" }, t("No melody yet – play or write one into an instrument track."))
         : melodyError
@@ -1270,10 +1539,9 @@ export function harmonyPanel(): { el: HTMLElement; update(): void } {
       h("div", { class: "hc-actions" },
         h("button", {
           class: "btn small blue hc-accompany", disabled: !v,
-          title: t("Finds chords that carry the melody – one per chord duration, in the chosen style, closing with a cadence – and writes them into the target track as chords you can move as a whole (one undo step); then the progression edits them live"),
+          title: t("Finds chords that carry the melody – one per chord length (Duration above), in the chosen style, closing with a cadence – and writes them into the chord track in the chosen sound (one undo step); then the progression below edits them"),
           onclick: () => void accompanyMelody(),
-        }, t("Chords for the melody"))),
-      fitsBox);
+        }, t("Generate harmony"))));
     void loadFits();
   }
 
@@ -1407,6 +1675,15 @@ export function harmonyPanel(): { el: HTMLElement; update(): void } {
     syncBound();
     renderSketch();
   });
+  // the playhead in another chord clip of the chord track: the progression is that one now
+  effect(() => {
+    status.value;
+    const b = boundClip();
+    if ((b ? `${b.trackId}:${b.clipId}` : "") !== boundKey) {
+      syncBound();
+      renderSketch();
+    }
+  });
   // Working in the window: show the harmony band in the timeline
   let leaveTimer = 0;
   const focusOn = () => {
@@ -1447,6 +1724,7 @@ export function harmonyPanel(): { el: HTMLElement; update(): void } {
       const snap = snapshot.peek();
       renderTargets();
       renderMelodyTracks();
+      renderSound();
       if (snap !== lastSnap) {
         const first = lastSnap === null;
         lastSnap = snap;

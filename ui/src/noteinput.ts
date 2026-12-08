@@ -21,6 +21,7 @@
 import { backend } from "./bridge.js";
 import { noteName } from "./dom.js";
 import { clipSpan, snapTo } from "./editmath.js";
+import { carried } from "./incremental.js";
 import { t } from "./i18n.js";
 import { type PitchView, noteGrid, noteKey, noteSel, scrollPitch, viewFor } from "./pianoroll.js";
 import { effect, signal } from "./signals.js";
@@ -81,7 +82,7 @@ export async function addNoteAt(trackId: number, beat: number, pitch: number, le
     selection.value = { trackId, clipId: clip.id };
     return true;
   }
-  const notes = [...clip.source.notes, note];
+  const notes = carried(trackId, clip.source.lengthBeats, clip.source.notes, [...clip.source.notes, note]);
   const span = clipSpan(notes, clip.source.lengthBeats, p.beatsPerBar, clip.startBeats);
   const shift = -span.lo;
   const moved = shift ? notes.map((n) => ({ ...n, startBeats: n.startBeats + shift })) : notes;

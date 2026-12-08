@@ -505,8 +505,8 @@ pub fn call(st: &AppState, cmd: &str, args: &Value) -> CmdResult<String> {
             json(st.rhythm_read(Id(track_id), Id(clip_id))?)
         }
         "rhythm_toggle" => {
-            let (track_id, clip_id, row, step, on, swing) = args!(a; track_id: u64, clip_id: u64, row: String, step: usize, on: bool, swing: f64);
-            json(st.rhythm_toggle(Id(track_id), Id(clip_id), &row, step, on, swing)?)
+            let (track_id, clip_id, row, step, on, swing, following) = args!(a; track_id: u64, clip_id: u64, row: String, step: usize, on: bool, swing: f64, following: Option<bool>);
+            json(st.rhythm_toggle(Id(track_id), Id(clip_id), &row, step, on, swing, following.unwrap_or(false))?)
         }
         "rhythm_swing" => {
             let (track_id, clip_id, swing, merge) = args!(a; track_id: u64, clip_id: u64, swing: f64, merge: Option<bool>);
@@ -550,23 +550,24 @@ pub fn call(st: &AppState, cmd: &str, args: &Value) -> CmdResult<String> {
                 args!(a; key: Key, chords: Vec<Chord>, beats_per_chord: f64, track_id: Option<u64>, before: Option<Chord>);
             json(harmony::preview(st, track_id.map(Id), &chords, &key, beats_per_chord, before)?)
         }
-        // `mode` "einfuegen" makes room (everything after it moves back), otherwise it overwrites
+        // `mode` "einfuegen" makes room in the target track (its chords after it move back), otherwise it overwrites
         "harmony_write" => {
             let (key, chords, beats_per_chord, start_beats, track_id, before, mode) = args!(a;
                 key: Key, chords: Vec<Chord>, beats_per_chord: f64, start_beats: f64, track_id: Option<u64>, before: Option<Chord>, mode: Option<String>);
             let n = chords.len();
             let insert = mode.as_deref() == Some("einfuegen");
             let label = if insert { trn!(n, "Insert {n} chord", "Insert {n} chords") } else { trn!(n, "Write {n} chord", "Write {n} chords") };
-            json(harmony::write_mode(st, track_id.map(Id), start_beats, &chords, &key, beats_per_chord, before, &label, insert)?.0)
+            json(harmony::write_mode(st, track_id.map(Id), start_beats, &chords, &key, beats_per_chord, before, &label, insert, None)?.0)
         }
-        // like harmony_write, and says where the chords went (track, clip, chord numbers)
+        // like harmony_write, and says where the chords went (track, clip, chord numbers);
+        // `sound`: a harmony sound for the target track (harmony::HARMONY_SOUNDS), same undo step
         "harmony_place" => {
-            let (key, chords, beats_per_chord, start_beats, track_id, before, mode) = args!(a;
-                key: Key, chords: Vec<Chord>, beats_per_chord: f64, start_beats: f64, track_id: Option<u64>, before: Option<Chord>, mode: Option<String>);
+            let (key, chords, beats_per_chord, start_beats, track_id, before, mode, sound) = args!(a;
+                key: Key, chords: Vec<Chord>, beats_per_chord: f64, start_beats: f64, track_id: Option<u64>, before: Option<Chord>, mode: Option<String>, sound: Option<String>);
             let n = chords.len();
             let insert = mode.as_deref() == Some("einfuegen");
             let label = if insert { trn!(n, "Insert {n} chord", "Insert {n} chords") } else { trn!(n, "Write {n} chord", "Write {n} chords") };
-            let (snapshot, written) = harmony::write_mode(st, track_id.map(Id), start_beats, &chords, &key, beats_per_chord, before, &label, insert)?;
+            let (snapshot, written) = harmony::write_mode(st, track_id.map(Id), start_beats, &chords, &key, beats_per_chord, before, &label, insert, sound.as_deref())?;
             json(serde_json::json!({ "snapshot": snapshot, "written": written }))
         }
         "harmony_replace_chord" => {

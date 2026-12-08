@@ -1,7 +1,7 @@
 // Pure calculation helpers of the timeline (ui/src/editmath.ts) – directly from the build (ui/dist).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { clipSpan, fmtShift, hScroll, rangeGrid, snapTo } from "../../ui/dist/editmath.js";
+import { clipSpan, fmtShift, hScroll, rangeGrid, rangeWithStart, rangeWithStop, snapTo } from "../../ui/dist/editmath.js";
 import { setLanguage } from "../../ui/dist/i18n.js";
 import { loadDict } from "../../ui/scripts/i18n-keys.mjs";
 
@@ -104,4 +104,17 @@ test("hScroll: the bar spans the piece plus room, the thumb is the visible part"
   assert.equal(fit.beatsPerPx, 0);
   // a long piece: the thumb keeps a grabbable width
   assert.equal(hScroll(4000, 4, 0, 10, 400).thumbW, 24);
+});
+
+test("play range from the ruler: Start here and Stop here keep the other edge where it can", () => {
+  // no range yet: from here to the end of the piece (whole bars), or one bar past it
+  assert.deepEqual(rangeWithStart(null, 4, 13, 4), [4, 16]);
+  assert.deepEqual(rangeWithStart(null, 20, 13, 4), [20, 24]);
+  // a stop after it stays, one before it gives way
+  assert.deepEqual(rangeWithStart([2, 10], 6, 13, 4), [6, 10]);
+  assert.deepEqual(rangeWithStart([2, 10], 12, 13, 4), [12, 16]);
+  assert.deepEqual(rangeWithStop(null, 8, 4), [0, 8]);
+  assert.deepEqual(rangeWithStop([4, 12], 10, 4), [4, 10]);
+  assert.deepEqual(rangeWithStop([4, 12], 2, 4), [0, 2]);
+  assert.deepEqual(rangeWithStop(null, 0, 3), [0, 3]);
 });

@@ -4,7 +4,7 @@
 
 use crate::sound;
 use crate::state::{lock, AppState, CmdResult, Snapshot};
-use klang_core::{Clip, ClipPatch, ClipSource, Command, Id, InstrumentKind, Note, Project, Track, TrackKind};
+use klang_core::{Clip, ClipPatch, ClipSource, Command, Id, Instrument, InstrumentKind, Note, Project, Track, TrackKind, TrackPatch};
 use klang_dsp::synth::NoteSpec;
 use klang_dsp::util;
 use klang_i18n::tr;
@@ -30,6 +30,33 @@ pub fn is_chord_track(name: &str) -> bool {
     name == CHORD_TRACK || name == "Chords" || name == chord_track_name()
 }
 const MAX_CHORDS: usize = 128;
+
+/// Sounds for chords under a melody – a pad and other soundscapes: identifier (stays
+/// German like the presets), instrument, starting point in its character field and room.
+pub const HARMONY_SOUNDS: &[(&str, InstrumentKind, &str, &str)] = &[
+    ("pad", InstrumentKind::Synth, "Wärme", "Saal"),
+    ("streicher", InstrumentKind::Synth, "Streicher", "Saal"),
+    ("chor", InstrumentKind::Synth, "Chor", "Kirche"),
+    ("ozean", InstrumentKind::Synth, "Ozean", "Weit"),
+    ("nebel", InstrumentKind::Synth, "Nebel", "Kirche"),
+    ("orgel", InstrumentKind::Organ, "Flöten", "Kirche"),
+    ("zupf", InstrumentKind::Pluck, "Warm", "Studio"),
+];
+
+/// The instrument of a harmony sound (see [`HARMONY_SOUNDS`]).
+pub fn harmony_sound(name: &str) -> CmdResult<Instrument> {
+    let (_, kind, charakter, raum) = HARMONY_SOUNDS
+        .iter()
+        .find(|s| s.0.eq_ignore_ascii_case(name.trim()))
+        .ok_or_else(|| tr!("No harmony sound \"{name}\" (available: {list})", name = name, list = HARMONY_SOUNDS.iter().map(|s| s.0).collect::<Vec<_>>().join(", ")))?;
+    let mut inst = sound::default_instrument(*kind);
+    let (x, y) = sound::field_preset(*kind, "charakter", charakter)?;
+    sound::apply_field(&mut inst, "charakter", x, y)?;
+    let (x, y) = sound::field_preset(*kind, "raum", raum)?;
+    sound::apply_field(&mut inst, "raum", x, y)?;
+    inst.preset = charakter.to_string();
+    Ok(inst)
+}
 
 fn melodic(t: &Track) -> bool {
     t.kind == TrackKind::Instrument && sound::kind_of(t.instrument.as_ref()) != InstrumentKind::Drums
@@ -232,10 +259,14 @@ fn shifted_notes(notes: &[Note], rel: f64, by: f64) -> Vec<Note> {
 /// that position, the chords go into it (notes in the range are replaced),
 /// otherwise a new clip is created.
 ///
-/// With `insert`, room is made at that position: everything from
-/// `start_beats` moves back by the length of the chords in all tracks
-/// (clips that extend across the position get longer, their notes after it move
-/// along). Without `insert`, the notes in the range of the target track are replaced.
+/// With `insert`, room is made at that position in the target track only: its chords
+/// from `start_beats` on move back by the length of the new ones (a clip that extends
+/// across the position gets longer, its notes after it move along). The other tracks –
+/// above all the melody the chords are for – stay where they are. Without `insert`,
+/// the notes in the range of the target track are replaced.
+///
+/// `sound`: one of [`HARMONY_SOUNDS`] – the target track gets that instrument in the same
+/// undo step (a new chord track starts with it); without one the track keeps its sound.
 #[allow(clippy::too_many_arguments)]
 pub fn write_mode(
     st: &AppState,
@@ -247,8 +278,10 @@ pub fn write_mode(
     before: Option<Chord>,
     label: &str,
     insert: bool,
+    sound: Option<&str>,
 ) -> CmdResult<(Snapshot, Written)> {
     let bpc = check_len(chords, beats_per_chord)?;
+    let instrument = sound.map(harmony_sound).transpose()?;
     let start = start_beats.max(0.0);
     let len = chords.len() as f64 * bpc;
     let voicings = voiced(chords, key, before);
@@ -267,10 +300,13 @@ pub fn write_mode(
             None => p.tracks.iter().find(|t| is_chord_track(&t.name) && melodic(t)).map(|t| t.id),
         };
         let shift = target.and_then(|id| p.track(id)).map(shift_of).unwrap_or(0);
-        // Insert: make room – everything from the position moves back in all tracks
+        if let (Some(id), Some(inst)) = (target, &instrument) {
+            commands.push(Command::SetTrack { track_id: id, patch: TrackPatch { instrument: Some(inst.clone()), ..Default::default() } });
+        }
+        // Insert: make room in the target track – what follows there moves back
         let mut spanning: Option<(Id, Vec<Note>, f64)> = None;
         if insert {
-            for t in &p.tracks {
+            for t in p.tracks.iter().filter(|t| Some(t.id) == target) {
                 for c in &t.clips {
                     let length = match &c.source {
                         ClipSource::Notes { length_beats, .. } => *length_beats,
@@ -280,11 +316,11 @@ pub fn write_mode(
                         commands.push(Command::SetClip { track_id: t.id, clip_id: c.id, patch: ClipPatch { start_beats: Some(c.start_beats + len), ..Default::default() } });
                     } else if let ClipSource::Notes { notes, .. } = &c.source {
                         let spans = c.start_beats + length > start + 1e-9;
-                        // a clip of the target track that ends right there takes the chords too (it grows)
-                        let ends_here = Some(t.id) == target && (c.start_beats + length - start).abs() < 1e-6;
+                        // a clip that ends right there takes the chords too (it grows)
+                        let ends_here = (c.start_beats + length - start).abs() < 1e-6;
                         if spans || ends_here {
                             let moved = shifted_notes(notes, start - c.start_beats, len);
-                            if Some(t.id) == target && spanning.is_none() {
+                            if spanning.is_none() {
                                 spanning = Some((c.id, moved, length + len));
                             } else if spans {
                                 commands.push(Command::SetClipNotes { track_id: t.id, clip_id: c.id, notes: moved, length_beats: Some(length + len) });
@@ -367,7 +403,7 @@ pub fn write_mode(
             None => {
                 let id = p.alloc_id();
                 let mut track = Track::new(id, chord_track_name(), TrackKind::Instrument);
-                track.instrument = Some(sound::default_instrument(InstrumentKind::Pluck));
+                track.instrument = Some(instrument.clone().unwrap_or_else(|| sound::default_instrument(InstrumentKind::Pluck)));
                 track.gain_db = -4.0;
                 let clip = Clip { id: p.alloc_id(), name: chord_track_name(), start_beats: start, source: ClipSource::Notes { length_beats: len, notes: notes_at(0.0, 1) } };
                 let w = Written { track_id: id, clip_id: clip.id, start_beats: start, length_beats: len, voicings: voicings.clone(), chord_ids: ids(1) };
@@ -924,7 +960,7 @@ mod tests {
         let st = AppState::new();
         let key = Key { tonic: 0, minor: false, confidence: 1.0 };
         let chords: Vec<Chord> = ["C", "a", "F", "G7"].iter().map(|c| parse_chord(c, &key).expect("chord")).collect();
-        let (_, w) = write_mode(&st, None, 0.0, &chords, &key, 4.0, None, "test", false).unwrap();
+        let (_, w) = write_mode(&st, None, 0.0, &chords, &key, 4.0, None, "test", false, None).unwrap();
         assert_eq!(w.chord_ids, vec![1, 2, 3, 4]);
         assert_eq!(names(&st, &key), vec![(1, 0.0, "C".into()), (2, 4.0, "a".into()), (3, 8.0, "F".into()), (4, 12.0, "G7".into())]);
         // every note belongs to its chord
@@ -932,12 +968,12 @@ mod tests {
         let ClipSource::Notes { notes, .. } = &p.track(w.track_id).unwrap().clips[0].source else { panic!() };
         assert!(notes.iter().all(|n| n.chord == 1 + (n.start_beats / 4.0) as u32), "{notes:?}");
         // writing over the last chord in the same clip: a new number, the old chord is gone
-        let (_, w2) = write_mode(&st, Some(w.track_id), 12.0, &chords[..1], &key, 4.0, Some(chords[2]), "test", false).unwrap();
+        let (_, w2) = write_mode(&st, Some(w.track_id), 12.0, &chords[..1], &key, 4.0, Some(chords[2]), "test", false, None).unwrap();
         assert_eq!((w2.clip_id, w2.chord_ids.clone()), (w.clip_id, vec![5]));
         assert_eq!(names(&st, &key).iter().map(|g| g.0).collect::<Vec<_>>(), vec![1, 2, 3, 5]);
         // right at the end of the clip: the clip grows, in both modes
         for (at, insert, id) in [(16.0, false, 6), (20.0, true, 7)] {
-            let (_, w3) = write_mode(&st, Some(w.track_id), at, &chords[1..2], &key, 4.0, None, "test", insert).unwrap();
+            let (_, w3) = write_mode(&st, Some(w.track_id), at, &chords[1..2], &key, 4.0, None, "test", insert, None).unwrap();
             assert_eq!((w3.clip_id, w3.chord_ids.clone()), (w.clip_id, vec![id]), "at {at}");
         }
         assert_eq!(lock(&st.session).unwrap().project.track(w.track_id).unwrap().clips.len(), 1);
@@ -947,6 +983,46 @@ mod tests {
         assert_eq!(lock(&st.session).unwrap().undo_label(), Some("Chord replaced with d"));
         drop(snap);
         assert!(replace_chord(&st, w.track_id, w.clip_id, 99, &chords[0], &key, None).is_err());
+    }
+
+    #[test]
+    fn inserting_a_chord_makes_room_in_the_chord_track_only_the_melody_stays() {
+        let st = AppState::new();
+        let mel = entchen(&st);
+        let melody = || lock(&st.session).unwrap().project.track(mel).unwrap().clips.clone();
+        let before = melody();
+        let key = Key { tonic: 0, minor: false, confidence: 1.0 };
+        let chords: Vec<Chord> = ["C", "G", "F"].iter().map(|c| parse_chord(c, &key).expect("chord")).collect();
+        let (_, w) = write_mode(&st, None, 4.0, &chords[..2], &key, 4.0, None, "test", false, None).unwrap();
+        // F between C and G: G moves back by a bar, the melody doesn't move at all
+        write_mode(&st, Some(w.track_id), 8.0, &chords[2..], &key, 4.0, Some(chords[0]), "test", true, None).unwrap();
+        assert_eq!(names(&st, &key).iter().map(|g| (g.1, g.2.clone())).collect::<Vec<_>>(), vec![(4.0, "C".into()), (8.0, "F".into()), (12.0, "G".into())]);
+        assert_eq!(serde_json::to_value(melody()).unwrap(), serde_json::to_value(before).unwrap());
+    }
+
+    #[test]
+    fn chords_with_a_sound_give_the_chord_track_that_instrument_in_the_same_undo_step() {
+        let st = AppState::new();
+        entchen(&st);
+        let key = Key { tonic: 0, minor: false, confidence: 1.0 };
+        let chords: Vec<Chord> = ["C", "G"].iter().map(|c| parse_chord(c, &key).expect("chord")).collect();
+        let inst = |id: Id| lock(&st.session).unwrap().project.track(id).unwrap().instrument.clone().unwrap();
+        // a new chord track starts with the pad
+        let (_, w) = write_mode(&st, None, 4.0, &chords, &key, 4.0, None, "test", false, Some("pad")).unwrap();
+        let pad = inst(w.track_id);
+        assert_eq!((pad.kind, pad.preset.as_str()), (InstrumentKind::Synth, "Wärme"));
+        assert_eq!(pad, harmony_sound("PAD").unwrap());
+        // an existing one gets the new sound – undoing the write takes both back
+        write_mode(&st, Some(w.track_id), 4.0, &chords, &key, 4.0, None, "test", false, Some("orgel")).unwrap();
+        assert_eq!(inst(w.track_id).kind, InstrumentKind::Organ);
+        st.undo().unwrap();
+        assert_eq!(inst(w.track_id), pad);
+        // without a sound the track keeps its own; an unknown one changes nothing
+        write_mode(&st, Some(w.track_id), 12.0, &chords, &key, 4.0, None, "test", false, None).unwrap();
+        assert_eq!(inst(w.track_id), pad);
+        let Err(err) = write_mode(&st, Some(w.track_id), 20.0, &chords, &key, 4.0, None, "test", false, Some("tuba")) else { panic!("unknown sound written") };
+        assert!(err.contains("pad, streicher"), "{err}");
+        assert!(HARMONY_SOUNDS.iter().all(|s| harmony_sound(s.0).is_ok()));
     }
 
     /// A melody track with "Alle meine Entchen" (C major), one bar later than the start.
@@ -992,7 +1068,7 @@ mod tests {
         assert!(a.slots.iter().all(|s| s.alternatives.len() == 3));
         // written: units in the chord track, the melody stays as it was
         let chords: Vec<Chord> = a.slots.iter().map(|s| s.info.chord).collect();
-        let (_, w) = write_mode(&st, None, a.slots[0].start_beats, &chords, &a.key.key, 4.0, None, "test", false).unwrap();
+        let (_, w) = write_mode(&st, None, a.slots[0].start_beats, &chords, &a.key.key, 4.0, None, "test", false, None).unwrap();
         assert_ne!(w.track_id, mel);
         assert_eq!(w.chord_ids.len(), 5);
         // by hand: what fits the four A's of bar 2 (the first half; the long G comes after)

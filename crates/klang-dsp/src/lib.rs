@@ -1,5 +1,7 @@
 //! Klangwelt DSP – all self-written, without external DSP libraries.
 //!
+//! * [`distortion`] – distortion as the first stage of the sound shaping (tube, fuzz,
+//!   wavefolder, bitcrusher, filter sweep, shimmer)
 //! * [`features`] – measurable sound properties (brightness, warmth, attack, decay)
 //! * [`fft`]     – radix-2 FFT
 //! * [`fx`]      – sound shaping (warmth, shimmer, color, roughness, distance, width)
@@ -16,6 +18,7 @@
 //! * [`util`]    – small helpers (level, median, waveform overview)
 
 pub mod bass;
+pub mod distortion;
 pub mod drums;
 pub mod features;
 pub mod fft;

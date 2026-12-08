@@ -205,6 +205,19 @@ const dict: Dict = {
   "Oboe": "Oboe",
   "Saxofon": "Saxophone",
   "Fagott": "Bassoon",
+  "Verzerrer": "Distortion",
+  "Röhrenglut": "Tube glow",
+  "Heiße Röhre": "Hot tube",
+  "Fuzzwand": "Fuzz wall",
+  "Oktavfuzz": "Octave fuzz",
+  "Glasfalter": "Glass folds",
+  "Metallfalter": "Metal folds",
+  "8-Bit": "8-bit",
+  "Alter Sampler": "Old sampler",
+  "Atmende Fläche": "Breathing pad",
+  "Wah-Welle": "Wah wave",
+  "Lichtkranz": "Halo of light",
+  "Glanzwolke": "Shimmer cloud",
 };
 
 export default dict;

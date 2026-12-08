@@ -141,7 +141,7 @@ pub fn encode_arrangement(arr: &Arrangement, tempo: Option<(f64, u32)>, buffer: 
     out
 }
 
-/// A note clip as numbers: [ID, length (beats), sound shaping (6), number of
+/// A note clip as numbers: [ID, length (beats), sound shaping (`Shaping::LEN`), number of
 /// organ tables, (low, high buffer) each, patch …, notes …]. `buffer`
 /// returns the ID of a buffer (organ tables).
 pub fn encode_notes(id: u32, n: &LiveNotes, mut buffer: impl FnMut(&Arc<[f32]>) -> u32) -> Vec<f64> {
@@ -181,7 +181,7 @@ pub fn decode_notes(d: &[f64], buffers: &HashMap<u32, Arc<[f32]>>) -> Option<(u3
     let id = *d.first()? as u32;
     let len_beats = *d.get(1)?;
     let shaping = Shaping::decode(d.get(2..)?)?;
-    let mut at = 8;
+    let mut at = 2 + Shaping::LEN;
     let n_tables = *d.get(at)? as usize;
     at += 1;
     let mut tables = Vec::with_capacity(n_tables);
@@ -326,7 +326,8 @@ mod tests {
             .iter()
             .map(|&(s, l, m)| LiveNote { bend: if m > 62.0 { -1.0 } else { 0.0 }, vibrato: 0.3, tune: if m < 61.0 { 3.0 } else { 0.0 }, ..LiveNote::new(s, l, m, 0.7) })
             .collect();
-        let shaping = Shaping { waerme: 0.3, breite: 0.6, farbe: 0.5, ..Default::default() };
+        let verzerrer = klang_dsp::live::Distortion { art: 6, drive: 0.4, ton: 0.7, mix: 0.6, form: 0.8 };
+        let shaping = Shaping { waerme: 0.3, breite: 0.6, farbe: 0.5, verzerrer, ..Default::default() };
         for patch in [
             Patch::Organ(klang_dsp::keys::OrganParams { mixtur: 0.4, ..Default::default() }),
             Patch::Synth(klang_dsp::pad::SynthParams::default(), klang_dsp::pad::Verlauf { puls: 2, ..Default::default() }),

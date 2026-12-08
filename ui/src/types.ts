@@ -218,6 +218,36 @@ export interface InstrumentSpec {
   keys: Array<{ midi: number; short: string; name: string }>;
   fields: FieldSpec[];
   verlauf: VerlaufSpec[];
+  /** Distortion at the start of the sound shaping (params "verzerrer.*"). */
+  distortion: DistortionSpec;
+}
+
+/** A kind of distortion (art 1…6): what its drive and shape controls are called and the words at their ends. */
+export interface DistortionKindSpec {
+  art: number;
+  name: string;
+  description: string;
+  drive: string;
+  driveWords: [string, string];
+  toneWords: [string, string];
+  form: string;
+  formWords: [string, string];
+}
+
+/** A distortion that sounds like something right away (name stays German, like the starting points). */
+export interface DistortionPreset {
+  name: string;
+  description: string;
+  art: number;
+  drive: number;
+  ton: number;
+  mix: number;
+  form: number;
+}
+
+export interface DistortionSpec {
+  kinds: DistortionKindSpec[];
+  presets: DistortionPreset[];
 }
 
 export type TrackView = "compact" | "notes";

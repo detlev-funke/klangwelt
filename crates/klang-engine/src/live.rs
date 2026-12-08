@@ -331,7 +331,8 @@ impl Live {
             }
             let b = &mut self.buses[s.bus];
             b.voices = b.voices.saturating_sub(1);
-            b.tail = self.bus_tail;
+            // the distortion's shimmer rings on longer than the short delays
+            b.tail = self.bus_tail.max((b.fx.tail_secs() * self.sr) as usize);
             let _ = g.push(Garbage::Notes(s.clip));
         }
     }

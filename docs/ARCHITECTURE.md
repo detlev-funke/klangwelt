@@ -129,8 +129,9 @@ command belongs in `crates/klang-app/src/commands.rs`, a new agent tool in
     clip (`AssetPool::live`); `NoteClip` places it on a track.
   * The mixer starts a `Voice` per note in the block where it begins
     (positions in beats at the current tempo). Voices write into their
-    track's running sound shaping chain (`FxChain`: warmth → shimmer →
-    roughness → color → distance → width), which feeds the mix and the reverb.
+    track's running sound shaping chain (`FxChain`: distortion → warmth →
+    shimmer → roughness → color → distance → width), which feeds the mix and
+    the reverb.
     512 voices (96 of them with plucked strings), 128 chains; when they run
     out, the voice sounding longest makes room.
   * A track that pauses stops its chain; when it continues, the chain catches
@@ -1274,9 +1275,22 @@ recording.
   UI also shows changes made by the agent; the UI itself determines which
   sound is "on" by comparison (all controls, plus the curves for the synth).
 * **Sound shaping after generation** (`sound::shaping_of`, `klang_dsp::live::FxChain`; offline `klang_dsp::fx`):
-  warmth → beating → roughness → color → distance → width. Width is a
+  distortion → warmth → beating → roughness → color → distance → width. Width is a
   side signal (delayed copy without lows); `PlacedClip` carries mid and
   optionally side (left = M + S, right = M − S); in mono the side is dropped.
+  * **Distortion** (`klang_dsp::distortion`, params `verzerrer.art|drive|ton|mix|form`,
+    `Shaping::verzerrer`): tube, fuzz, wavefolder, bitcrusher, filter sweep, octave
+    shimmer. The nonlinear part runs 4× oversampled (two polyphase IIR half-band
+    stages up and down; the dry signal takes the same down path, so dry and wet stay
+    aligned). Level: a static makeup measured on a test chord per setting, then a
+    100 ms follower that holds the wet signal at the dry one's level (±12 dB), so
+    drive changes the sound, not the loudness. Switching fades over 10 ms, controls
+    glide over 20 ms; off or mix 0 passes the signal through bit for bit. The sweep's
+    LFO phase follows absolute time (live and export agree); the shimmer (grains at
+    double speed with feedback) rings up to 2.5 s, which the bus tail waits for.
+    Presets: `sound::DISTORTION_PRESETS` (`apply_distortion`), the UI's
+    `components/distortion.ts` (`distortionBox`, reusable), agent tool
+    `set_distortion`; three of `harmony::HARMONY_SOUNDS` bring one along.
   * **Plucker** (`synth::pluck`, extended Karplus-Strong): `helligkeit`,
     `abklingen`, `koerper`, `anschlag`.
   * **Drums** (`klang_dsp::drums`): kick drum (sine sweep down to the

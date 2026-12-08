@@ -2,7 +2,7 @@
 //! by sample while playing – nothing is rendered beforehand.
 //!
 //! * [`Patch`] – an instrument with its parameters, [`Shaping`] – the sound
-//!   shaping after it (warmth, shimmer, roughness, color, room, width).
+//!   shaping after it (distortion, warmth, shimmer, roughness, color, room, width).
 //! * [`LiveNotes`] – a note clip prepared for playing: notes in beats, plus
 //!   what a voice needs from its neighbours ([`Plan`]: glide, choked hi-hat)
 //!   and the organ's wavetables.
@@ -16,6 +16,8 @@
 //!   sample, so playback, export and previews sound alike.
 
 use crate::bass::{poly_blep, BassParams, Svf};
+pub use crate::distortion::Distortion;
+use crate::distortion::Stage as DistortionStage;
 use crate::drums::{self, square, DrumKit};
 use crate::keys::{organ_partials, organ_table, HarpsichordParams, OrganParams, TABLE};
 use crate::notes::midi_to_hz;
@@ -190,17 +192,34 @@ impl Patch {
 }
 
 impl Shaping {
-    pub fn encode(&self) -> [f64; 6] {
-        [self.waerme, self.schwebung, self.rauheit, self.farbe, self.raum, self.breite].map(|v| v as f64)
+    /// Numbers of an encoded shaping.
+    pub const LEN: usize = 6 + Distortion::LEN;
+
+    pub fn encode(&self) -> [f64; Self::LEN] {
+        let mut out = [0.0; Self::LEN];
+        for (o, v) in out.iter_mut().zip([self.waerme, self.schwebung, self.rauheit, self.farbe, self.raum, self.breite]) {
+            *o = v as f64;
+        }
+        out[6..].copy_from_slice(&self.verzerrer.encode());
+        out
     }
 
     pub fn decode(d: &[f64]) -> Option<Shaping> {
-        let v = d.get(..6)?;
-        Some(Shaping { waerme: v[0] as f32, schwebung: v[1] as f32, rauheit: v[2] as f32, farbe: v[3] as f32, raum: v[4] as f32, breite: v[5] as f32 })
+        let v = d.get(..Self::LEN)?;
+        Some(Shaping {
+            waerme: v[0] as f32,
+            schwebung: v[1] as f32,
+            rauheit: v[2] as f32,
+            farbe: v[3] as f32,
+            raum: v[4] as f32,
+            breite: v[5] as f32,
+            verzerrer: Distortion::decode(&v[6..])?,
+        })
     }
 }
 
-/// Sound shaping after the instrument, all 0…1 (color: 0.5 = neutral).
+/// Sound shaping after the instrument, all 0…1 (color: 0.5 = neutral); first of all
+/// the distortion.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Shaping {
     pub waerme: f32,
@@ -209,6 +228,7 @@ pub struct Shaping {
     pub farbe: f32,
     pub raum: f32,
     pub breite: f32,
+    pub verzerrer: Distortion,
 }
 
 /// What a note needs from its neighbours and from the preparation.
@@ -1381,11 +1401,13 @@ struct Widen {
     gain: f32,
 }
 
-/// Sound shaping after the instrument as a running chain: warmth →
+/// Sound shaping after the instrument as a running chain: distortion → warmth →
 /// shimmer → roughness → color → distance → width. Mono in, mid and side
 /// out. Created once (allocates its delay lines), afterwards allocation-free.
 pub struct FxChain {
     sr: f32,
+    /// Distortion (first, right after the instrument).
+    drive: Box<DistortionStage>,
     shaping: Option<Shaping>,
     /// Samples since the start (up to the longest delay is enough).
     count: usize,
@@ -1427,6 +1449,7 @@ impl FxChain {
         let mid = vec![-0.0; (0.013 * sr) as usize + 2].into_boxed_slice();
         Self {
             sr,
+            drive: Box::new(DistortionStage::new(sr)),
             shaping: None,
             count: 0,
             time: 0,
@@ -1450,6 +1473,7 @@ impl FxChain {
     /// would have stood had the chain run from there (so its phase does not
     /// depend on when exactly the chain was taken).
     pub fn reset(&mut self, time: u64) {
+        self.drive.reset(time);
         self.shaping = None;
         self.count = 0;
         self.time = time;
@@ -1475,6 +1499,12 @@ impl FxChain {
         self.widen.is_some()
     }
 
+    /// How long the chain rings on after its input fell silent (seconds): the
+    /// distortion's shimmer longer than the short delays.
+    pub fn tail_secs(&self) -> f32 {
+        self.drive.tail_secs()
+    }
+
     /// `n` samples of silence without computing them – a track pauses after
     /// its sound has rung out: delay lines and filters fall silent (what was
     /// still in them was long inaudible), the modulation runs on. Afterwards
@@ -1484,6 +1514,7 @@ impl FxChain {
         if n == 0 {
             return;
         }
+        self.drive.skip(n);
         let sr = self.sr as f64;
         for (k, &(_, rate, _)) in CHORUS_VOICES.iter().enumerate() {
             self.ch_ph[k] = (self.ch_ph[k] + rate * n as f64 / sr).fract();
@@ -1525,6 +1556,7 @@ impl FxChain {
         }
         self.shaping = Some(*s);
         let sr = self.sr;
+        self.drive.set(&s.verzerrer);
         // warmth
         let a = s.waerme.clamp(0.0, 1.0);
         if a < 1e-3 {
@@ -1618,7 +1650,7 @@ impl FxChain {
         let n = self.count;
         let sr = self.sr;
         let tau = std::f64::consts::TAU;
-        let mut v = x;
+        let mut v = self.drive.process(x);
         if let Some(w) = self.warm.as_mut() {
             let x = w.high.process(w.body.process(w.low.process(v)));
             let (bias, drive) = (w.bias, w.drive);
@@ -1852,7 +1884,7 @@ mod tests {
     #[test]
     fn the_chain_shapes_like_the_offline_effects() {
         let x: Vec<f32> = (0..30_000).map(|i| (i as f32 * 0.031).sin() * 0.5 + (i as f32 * 0.0071).sin() * 0.3).collect();
-        let s = Shaping { waerme: 0.6, schwebung: 0.5, rauheit: 0.4, farbe: 0.3, raum: 0.8, breite: 0.7 };
+        let s = Shaping { waerme: 0.6, schwebung: 0.5, rauheit: 0.4, farbe: 0.3, raum: 0.8, breite: 0.7, ..Default::default() };
         let mut offline = x.clone();
         fx::warmth(&mut offline, s.waerme, SR);
         fx::chorus(&mut offline, s.schwebung, SR);
@@ -1868,6 +1900,39 @@ mod tests {
         let mut same = x.clone();
         assert!(shape(&mut same, &Shaping { farbe: 0.5, ..Default::default() }, SR).is_none());
         assert_eq!(same, x);
+    }
+
+    #[test]
+    fn the_distortion_comes_first_and_off_changes_nothing() {
+        let x: Vec<f32> = (0..30_000).map(|i| (i as f32 * 0.031).sin() * 0.3 + (i as f32 * 0.0071).sin() * 0.2).collect();
+        let verzerrer = Distortion { art: 2, drive: 0.6, ton: 0.4, mix: 0.7, form: 0.3 };
+        let s = Shaping { waerme: 0.4, schwebung: 0.3, farbe: 0.6, breite: 0.5, verzerrer, ..Default::default() };
+        let mut whole = x.clone();
+        let side = shape(&mut whole, &s, SR).unwrap();
+        // the same: distortion alone, then the rest of the chain
+        let mut stage = DistortionStage::new(SR);
+        stage.set(&verzerrer);
+        let mut apart: Vec<f32> = x.iter().map(|&v| stage.process(v)).collect();
+        let side_apart = shape(&mut apart, &Shaping { verzerrer: Distortion::default(), ..s }, SR).unwrap();
+        assert_eq!(whole, apart);
+        assert_eq!(side, side_apart);
+        assert!(max_diff(&whole, &{
+            let mut clean = x.clone();
+            shape(&mut clean, &Shaping { verzerrer: Distortion::default(), ..s }, SR);
+            clean
+        }) > 0.05, "it is heard");
+        // a chain with the distortion switched off (mix 0) sounds exactly like one without
+        let mut off = x.clone();
+        shape(&mut off, &Shaping { verzerrer: Distortion { mix: 0.0, ..verzerrer }, ..s }, SR);
+        let mut plain = x.clone();
+        shape(&mut plain, &Shaping { verzerrer: Distortion::default(), ..s }, SR);
+        assert_eq!(off, plain);
+        // the shimmer rings on longer
+        let mut fx = FxChain::new(SR);
+        fx.set(&Shaping { verzerrer: Distortion { art: 6, ..verzerrer }, ..s });
+        assert!(fx.tail_secs() > 1.0);
+        fx.set(&s);
+        assert!(fx.tail_secs() < 0.1);
     }
 
     #[test]

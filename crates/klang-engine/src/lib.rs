@@ -1828,11 +1828,13 @@ mod tests {
         let mut tx = tx_rt;
         let melody: Vec<(f64, f64, f32)> = (0..64).map(|k| (k as f64 * 0.25, 0.6, 48.0 + (k * 5 % 24) as f32)).collect();
         let beat: Vec<(f64, f64, f32)> = (0..64).map(|k| (k as f64 * 0.25, 0.2, [36.0, 42.0, 38.0, 46.0][k % 4])).collect();
-        let shaping = Shaping { waerme: 0.5, schwebung: 0.5, rauheit: 0.3, farbe: 0.3, raum: 0.7, breite: 0.6 };
+        let drive = |art: usize| klang_dsp::live::Distortion { art: art as u8, drive: 0.6, ton: 0.4, mix: 0.8, form: 0.7 };
+        let shaping = Shaping { waerme: 0.5, schwebung: 0.5, rauheit: 0.3, farbe: 0.3, raum: 0.7, breite: 0.6, verzerrer: drive(6) };
         let make = |k: usize| {
             live(vec![
                 note_clip(1, 0.0, pluck(), shaping, &melody, 16.0),
-                note_clip(2, 0.0, pad(), Shaping { breite: (k % 3) as f32 * 0.3, ..shaping }, &melody, 16.0),
+                // every kind of distortion in turn (and off): switching over allocates nothing either
+                note_clip(2, 0.0, pad(), Shaping { breite: (k % 3) as f32 * 0.3, verzerrer: drive(k % 7), ..shaping }, &melody, 16.0),
                 note_clip(3, 0.0, Patch::Drums(Default::default()), Shaping::default(), &beat, 16.0),
                 note_clip(4, 0.0, Patch::Organ(Default::default()), shaping, &melody, 16.0),
                 note_clip(5, 0.0, Patch::Harpsichord(klang_dsp::keys::HarpsichordParams { vierfuss: 0.6, ..Default::default() }), shaping, &melody, 16.0),

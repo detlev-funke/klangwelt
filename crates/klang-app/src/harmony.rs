@@ -32,20 +32,24 @@ pub fn is_chord_track(name: &str) -> bool {
 const MAX_CHORDS: usize = 128;
 
 /// Sounds for chords under a melody – a pad and other soundscapes: identifier (stays
-/// German like the presets), instrument, starting point in its character field and room.
-pub const HARMONY_SOUNDS: &[(&str, InstrumentKind, &str, &str)] = &[
-    ("pad", InstrumentKind::Synth, "Wärme", "Saal"),
-    ("streicher", InstrumentKind::Synth, "Streicher", "Saal"),
-    ("chor", InstrumentKind::Synth, "Chor", "Kirche"),
-    ("ozean", InstrumentKind::Synth, "Ozean", "Weit"),
-    ("nebel", InstrumentKind::Synth, "Nebel", "Kirche"),
-    ("orgel", InstrumentKind::Organ, "Flöten", "Kirche"),
-    ("zupf", InstrumentKind::Pluck, "Warm", "Studio"),
+/// German like the presets), instrument, starting point in its character field and room,
+/// distortion preset ("" = none, see [`sound::apply_distortion`]).
+pub const HARMONY_SOUNDS: &[(&str, InstrumentKind, &str, &str, &str)] = &[
+    ("pad", InstrumentKind::Synth, "Wärme", "Saal", ""),
+    ("streicher", InstrumentKind::Synth, "Streicher", "Saal", ""),
+    ("chor", InstrumentKind::Synth, "Chor", "Kirche", ""),
+    ("ozean", InstrumentKind::Synth, "Ozean", "Weit", ""),
+    ("nebel", InstrumentKind::Synth, "Nebel", "Kirche", ""),
+    ("orgel", InstrumentKind::Organ, "Flöten", "Kirche", ""),
+    ("zupf", InstrumentKind::Pluck, "Warm", "Studio", ""),
+    ("lichtkranz", InstrumentKind::Synth, "Wärme", "Kirche", "Lichtkranz"),
+    ("atem", InstrumentKind::Synth, "Streicher", "Weit", "Atmende Fläche"),
+    ("fuzzwand", InstrumentKind::Synth, "Wärme", "Saal", "Fuzzwand"),
 ];
 
 /// The instrument of a harmony sound (see [`HARMONY_SOUNDS`]).
 pub fn harmony_sound(name: &str) -> CmdResult<Instrument> {
-    let (_, kind, charakter, raum) = HARMONY_SOUNDS
+    let (_, kind, charakter, raum, distortion) = HARMONY_SOUNDS
         .iter()
         .find(|s| s.0.eq_ignore_ascii_case(name.trim()))
         .ok_or_else(|| tr!("No harmony sound \"{name}\" (available: {list})", name = name, list = HARMONY_SOUNDS.iter().map(|s| s.0).collect::<Vec<_>>().join(", ")))?;
@@ -54,6 +58,9 @@ pub fn harmony_sound(name: &str) -> CmdResult<Instrument> {
     sound::apply_field(&mut inst, "charakter", x, y)?;
     let (x, y) = sound::field_preset(*kind, "raum", raum)?;
     sound::apply_field(&mut inst, "raum", x, y)?;
+    if !distortion.is_empty() {
+        sound::apply_distortion(&mut inst, distortion)?;
+    }
     inst.preset = charakter.to_string();
     Ok(inst)
 }
@@ -1023,6 +1030,9 @@ mod tests {
         let Err(err) = write_mode(&st, Some(w.track_id), 20.0, &chords, &key, 4.0, None, "test", false, Some("tuba")) else { panic!("unknown sound written") };
         assert!(err.contains("pad, streicher"), "{err}");
         assert!(HARMONY_SOUNDS.iter().all(|s| harmony_sound(s.0).is_ok()));
+        // the soundscapes with a distortion bring it along; the plain ones have none
+        assert_eq!(sound::distortion_of(Some(&harmony_sound("lichtkranz").unwrap())).art, 6);
+        assert_eq!(sound::distortion_of(Some(&harmony_sound("pad").unwrap())).art, 0);
     }
 
     /// A melody track with "Alle meine Entchen" (C major), one bar later than the start.

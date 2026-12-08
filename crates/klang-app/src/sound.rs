@@ -9,7 +9,8 @@ use klang_core::{Instrument, InstrumentKind, Note};
 use klang_dsp::bass::{render_bass, BassParams};
 use klang_dsp::drums::{self, ClapParams, DrumKit, HatParams, KickParams, SnareParams, TomParams};
 use klang_dsp::features::analyze_sound;
-use klang_dsp::live::{self, Patch, Shaping};
+use klang_dsp::distortion::{Kind, KINDS};
+use klang_dsp::live::{self, Distortion, Patch, Shaping};
 use klang_dsp::keys::{render_harpsichord, render_organ, HarpsichordParams, OrganParams};
 use klang_dsp::pad::{render_synth, SynthParams, Verlauf, VERLAUF_PRESETS};
 use klang_dsp::pitch::{detect_pitch, hit_pitches, YinConfig};
@@ -100,6 +101,8 @@ pub struct InstrumentSpec {
     pub fields: Vec<FieldSpec>,
     /// Templates for the progression over time (synth only).
     pub verlauf: Vec<VerlaufSpec>,
+    /// Kinds of distortion and their presets (the same for every instrument).
+    pub distortion: DistortionSpec,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -511,6 +514,189 @@ fn hidden(key: &'static str, label: &'static str, min: f32, max: f32, default: f
     ParamSpec { key, label, group: tid!("Verlauf"), min, max, default, left: "", right: "", note: false, meaning, hidden: true }
 }
 
+// ---------------------------------------------------------------- Distortion
+//
+// The first stage of the sound shaping (`klang_dsp::distortion`): a kind and four
+// controls, stored as the instrument's controls `verzerrer.*` – saved with the project,
+// undone like every sound change, in "My sounds". No sliders in the fine-tuning: the
+// Sound window has a box of its own with the kinds and the presets.
+
+pub const DIST_ART: &str = "verzerrer.art";
+pub const DIST_DRIVE: &str = "verzerrer.drive";
+pub const DIST_TON: &str = "verzerrer.ton";
+pub const DIST_MIX: &str = "verzerrer.mix";
+pub const DIST_FORM: &str = "verzerrer.form";
+
+fn distortion_params() -> Vec<ParamSpec> {
+    let g = tid!("Verzerrer");
+    let mut v = vec![
+        ParamSpec {
+            key: DIST_ART,
+            label: tk!("Distortion"),
+            group: g,
+            min: 0.0,
+            max: KINDS as f32,
+            default: 0.0,
+            left: tk!("off"),
+            right: "",
+            note: false,
+            meaning: tk!("Kind of distortion: 0 off, 1 tube, 2 fuzz, 3 wavefolder, 4 bitcrusher, 5 filter sweep, 6 octave shimmer"),
+            hidden: true,
+        },
+        p(DIST_DRIVE, tk!("Drive"), g, 0.5, tk!("gentle"), tk!("hot"), tk!("How hard the distortion is driven – the loudness stays the same")),
+        p(DIST_TON, tk!("Tone"), g, 0.5, tk!("dark"), tk!("bright"), tk!("Brightness after the distortion (filter sweep: where the filter wanders)")),
+        p(DIST_MIX, tk!("Mix"), g, 1.0, tk!("dry"), tk!("wet"), tk!("Share of the distorted sound; 0 = off")),
+        p(DIST_FORM, tk!("Shape"), g, 0.5, "", "", tk!("Depends on the kind: tube asymmetry, fuzz octave, wavefolder shift, bitcrusher sample rate, filter sweep speed, shimmer amount")),
+    ];
+    for p in &mut v {
+        p.hidden = true;
+    }
+    v
+}
+
+/// A kind of distortion as the Sound window and the agent see it: its controls'
+/// names and the words at their ends.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DistortionKindSpec {
+    pub art: u8,
+    #[serde(serialize_with = "ser_tr")]
+    pub name: &'static str,
+    #[serde(serialize_with = "ser_tr")]
+    pub description: &'static str,
+    #[serde(serialize_with = "ser_tr")]
+    pub drive: &'static str,
+    #[serde(serialize_with = "ser_tr_pair")]
+    pub drive_words: [&'static str; 2],
+    #[serde(serialize_with = "ser_tr_pair")]
+    pub tone_words: [&'static str; 2],
+    #[serde(serialize_with = "ser_tr")]
+    pub form: &'static str,
+    #[serde(serialize_with = "ser_tr_pair")]
+    pub form_words: [&'static str; 2],
+}
+
+/// A distortion that sounds like something right away.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DistortionPreset {
+    /// Identifier, stays German (like the starting points of the fields).
+    pub name: &'static str,
+    #[serde(serialize_with = "ser_tr")]
+    pub description: &'static str,
+    pub art: u8,
+    pub drive: f32,
+    pub ton: f32,
+    pub mix: f32,
+    pub form: f32,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct DistortionSpec {
+    pub kinds: Vec<DistortionKindSpec>,
+    pub presets: Vec<DistortionPreset>,
+}
+
+fn ser_tr_pair<S: Serializer>(words: &[&str; 2], s: S) -> Result<S::Ok, S::Error> {
+    s.collect_seq(words.iter().map(|w| klang_i18n::translate(w)))
+}
+
+pub fn distortion_kinds() -> Vec<DistortionKindSpec> {
+    let k = |art: Kind, name, description, drive, drive_words, tone_words, form, form_words| DistortionKindSpec {
+        art: art as u8,
+        name,
+        description,
+        drive,
+        drive_words,
+        tone_words,
+        form,
+        form_words,
+    };
+    let (gentle, dark) = ([tk!("gentle"), tk!("hot")], [tk!("dark"), tk!("bright")]);
+    vec![
+        k(Kind::Tube, tk!("Tube"), tk!("Warm saturation like a tube amp: fuller and rounder, gently compressed"), tk!("Drive"), gentle, dark, tk!("Asymmetry"), [tk!("symmetric"), tk!("lopsided")]),
+        k(Kind::Fuzz, tk!("Fuzz"), tk!("Hard, woolly distortion with long sustain; the tone scoops the mids"), tk!("Sustain"), [tk!("moderate"), tk!("extreme")], dark, tk!("Octave"), [tk!("plain"), tk!("octave up")]),
+        k(Kind::Fold, tk!("Wavefolder"), tk!("Folds the wave back on itself: glassy, metallic overtones that grow with the drive"), tk!("Folds"), [tk!("few"), tk!("many")], dark, tk!("Shift"), [tk!("round"), tk!("hollow")]),
+        k(Kind::Crush, tk!("Bitcrusher"), tk!("Fewer bits and a lower sample rate: grainy lo-fi"), tk!("Crush"), [tk!("fine"), tk!("coarse")], dark, tk!("Sample rate"), [tk!("high"), tk!("low")]),
+        k(Kind::Sweep, tk!("Filter sweep"), tk!("Saturation into a resonant filter that wanders slowly up and down: pads that breathe"), tk!("Drive"), gentle, [tk!("low"), tk!("high")], tk!("Speed"), [tk!("slow"), tk!("fast")]),
+        k(Kind::Shimmer, tk!("Octave shimmer"), tk!("Saturation with an octave above that keeps climbing: a glowing halo above chords"), tk!("Drive"), gentle, dark, tk!("Halo"), [tk!("subtle"), tk!("lavish")]),
+    ]
+}
+
+/// Presets: (name, description, kind, drive, tone, mix, form).
+const DISTORTION_PRESETS: &[(&str, &str, Kind, f32, f32, f32, f32)] = &[
+    (tid!("Röhrenglut"), tk!("Warm tube glow: fuller chords that stay clear"), Kind::Tube, 0.35, 0.45, 1.0, 0.6),
+    (tid!("Heiße Röhre"), tk!("Driven tube: crunchy and singing"), Kind::Tube, 0.75, 0.55, 0.9, 0.85),
+    (tid!("Fuzzwand"), tk!("A wall of fuzz for shoegaze chords"), Kind::Fuzz, 0.8, 0.35, 0.8, 0.0),
+    (tid!("Oktavfuzz"), tk!("Fuzz with the octave above: biting and bright"), Kind::Fuzz, 0.6, 0.65, 0.85, 0.9),
+    (tid!("Glasfalter"), tk!("Glassy, bell-like overtones blended into the sound"), Kind::Fold, 0.3, 0.6, 0.6, 0.15),
+    (tid!("Metallfalter"), tk!("Hollow, metallic folds"), Kind::Fold, 0.85, 0.45, 0.75, 0.6),
+    (tid!("8-Bit"), tk!("Retro game console"), Kind::Crush, 0.75, 0.7, 1.0, 0.55),
+    (tid!("Alter Sampler"), tk!("Grainy and dark, like an old sampler"), Kind::Crush, 0.42, 0.3, 0.9, 0.3),
+    (tid!("Atmende Fläche"), tk!("Slow filter sweep: the pad breathes"), Kind::Sweep, 0.3, 0.45, 0.9, 0.25),
+    (tid!("Wah-Welle"), tk!("A faster sweep that sings like a voice"), Kind::Sweep, 0.55, 0.6, 1.0, 0.7),
+    (tid!("Lichtkranz"), tk!("A glowing octave halo above the chords"), Kind::Shimmer, 0.2, 0.65, 0.75, 0.7),
+    (tid!("Glanzwolke"), tk!("A dense cloud climbing octave after octave"), Kind::Shimmer, 0.5, 0.45, 0.85, 1.0),
+];
+
+pub fn distortion_presets() -> Vec<DistortionPreset> {
+    DISTORTION_PRESETS
+        .iter()
+        .map(|&(name, description, kind, drive, ton, mix, form)| DistortionPreset { name, description, art: kind as u8, drive, ton, mix, form })
+        .collect()
+}
+
+pub fn distortion_spec() -> DistortionSpec {
+    DistortionSpec { kinds: distortion_kinds(), presets: distortion_presets() }
+}
+
+/// Kind of distortion by number or name (German or English, any case): 0 = off.
+pub fn distortion_kind(name: &str) -> Option<u8> {
+    let n = name.trim();
+    if let Ok(v) = n.parse::<u8>() {
+        return (v <= KINDS).then_some(v);
+    }
+    let low = n.to_lowercase();
+    if ["off", "aus", "0", "none", "keiner", "keine"].contains(&low.as_str()) {
+        return Some(0);
+    }
+    let words: [(&str, Kind); 12] = [
+        ("tube", Kind::Tube), ("röhre", Kind::Tube), ("fuzz", Kind::Fuzz), ("wavefolder", Kind::Fold), ("falter", Kind::Fold),
+        ("bitcrusher", Kind::Crush), ("filter sweep", Kind::Sweep), ("filter-sweep", Kind::Sweep), ("sweep", Kind::Sweep),
+        ("octave shimmer", Kind::Shimmer), ("oktav-shimmer", Kind::Shimmer), ("shimmer", Kind::Shimmer),
+    ];
+    words.iter().find(|(w, _)| *w == low).map(|(_, k)| *k as u8).or_else(|| {
+        distortion_kinds().iter().find(|k| klang_i18n::translate(k.name).to_lowercase() == low).map(|k| k.art)
+    })
+}
+
+/// Sets a distortion preset (by name, any case) – only the distortion's controls change.
+pub fn apply_distortion(inst: &mut Instrument, name: &str) -> Result<(), String> {
+    let &(_, _, kind, drive, ton, mix, form) = DISTORTION_PRESETS.iter().find(|p| p.0.eq_ignore_ascii_case(name.trim()) || p.0.to_lowercase() == name.trim().to_lowercase()).ok_or_else(|| {
+        tr!("No distortion preset \"{name}\" (available: {list})", name = name, list = DISTORTION_PRESETS.iter().map(|p| p.0).collect::<Vec<_>>().join(", "))
+    })?;
+    for (k, v) in [(DIST_ART, kind as u8 as f32), (DIST_DRIVE, drive), (DIST_TON, ton), (DIST_MIX, mix), (DIST_FORM, form)] {
+        inst.params.insert(k.into(), v);
+    }
+    Ok(())
+}
+
+/// The track's distortion (missing controls: off, drive 0.5, tone 0.5, mix 1, shape 0.5).
+pub fn distortion_of(inst: Option<&Instrument>) -> Distortion {
+    let v = |k: &str, d: f32| {
+        let x = param(inst, k, d);
+        if x.is_finite() { x.clamp(0.0, 1.0) } else { d }
+    };
+    let art = param(inst, DIST_ART, 0.0);
+    Distortion {
+        art: if art.is_finite() { art.round().clamp(0.0, KINDS as f32) as u8 } else { 0 },
+        drive: v(DIST_DRIVE, 0.5),
+        ton: v(DIST_TON, 0.5),
+        mix: v(DIST_MIX, 1.0),
+        form: v(DIST_FORM, 0.5),
+    }
+}
+
 /// Instrument description without fields (controls, preview, keys).
 fn base_spec(kind: InstrumentKind) -> InstrumentSpec {
     let keyboard_previews = || vec![pv("akkord", tk!("Chord")), pv("tonleiter", tk!("Scale")), pv("einzelton", tk!("Single note"))];
@@ -677,12 +863,14 @@ fn base_spec(kind: InstrumentKind) -> InstrumentSpec {
             vec![],
         ),
     };
-    InstrumentSpec { kind, name, description, params, presets: vec![], previews, keys, fields: vec![], verlauf: vec![] }
+    InstrumentSpec { kind, name, description, params, presets: vec![], previews, keys, fields: vec![], verlauf: vec![], distortion: DistortionSpec { kinds: vec![], presets: vec![] } }
 }
 
 pub fn spec(kind: InstrumentKind) -> InstrumentSpec {
     let mut s = base_spec(kind);
     s.params.extend(karte(kind));
+    s.params.extend(distortion_params());
+    s.distortion = distortion_spec();
     // Defaults of the character controls = mapping at the home position
     let (dx, dy) = charakter_default(kind);
     for (k, v) in charakter_params(kind, dx, dy) {
@@ -923,7 +1111,7 @@ pub fn patch(inst: Option<&Instrument>) -> Patch {
     }
 }
 
-/// The track's sound shaping: warmth, shimmer, roughness, color, distance and width
+/// The track's sound shaping: distortion, warmth, shimmer, roughness, color, distance and width
 /// (the reverb is added by the engine, see [`reverb_send`]).
 pub fn shaping_of(inst: Option<&Instrument>) -> Shaping {
     Shaping {
@@ -933,6 +1121,7 @@ pub fn shaping_of(inst: Option<&Instrument>) -> Shaping {
         farbe: shaping_value(inst, "farbe"),
         raum: shaping_value(inst, "raum"),
         breite: shaping_value(inst, "breite"),
+        verzerrer: distortion_of(inst),
     }
 }
 
@@ -2024,6 +2213,115 @@ mod tests {
     }
 
     /// A 24-bit stereo WAV (for listening to diagnostics).
+    /// A chord progression for pads (Am – F – C – G), `bar` seconds per chord.
+    fn progression(bar: f32) -> Vec<NoteSpec> {
+        let chords: [[f32; 4]; 4] = [[45.0, 57.0, 60.0, 64.0], [41.0, 57.0, 60.0, 65.0], [48.0, 55.0, 60.0, 64.0], [43.0, 55.0, 59.0, 62.0]];
+        chords.iter().enumerate().flat_map(|(k, c)| c.iter().map(move |&m| NoteSpec::new(k as f32 * bar, bar * 0.96, m, 0.75))).collect()
+    }
+
+    fn harmony_pad() -> Instrument {
+        let mut inst = default_instrument(InstrumentKind::Synth);
+        let (x, y) = field_preset(InstrumentKind::Synth, "charakter", "Wärme").unwrap();
+        apply_field(&mut inst, "charakter", x, y).unwrap();
+        inst
+    }
+
+    #[test]
+    fn distortion_presets_sound_and_keep_the_level() {
+        // without the controls: off, and the sound is what it was
+        let pad = harmony_pad();
+        assert_eq!(distortion_of(Some(&pad)), Distortion { art: 0, drive: 0.5, ton: 0.5, mix: 1.0, form: 0.5 });
+        assert!(!shaping_of(Some(&pad)).verzerrer.on());
+        let notes = progression(1.0);
+        let dry = render_instrument(Some(&pad), &notes, 4.0, SR);
+        let rms = |x: &[f32]| (x[4800..(3.9 * SR) as usize].iter().map(|v| v * v).sum::<f32>() / ((3.9 * SR) as usize - 4800) as f32).sqrt();
+        let r0 = rms(&dry);
+        let spec = spec(InstrumentKind::Synth);
+        assert_eq!(spec.distortion.kinds.len(), KINDS as usize);
+        assert!(spec.distortion.presets.len() >= 2 * KINDS as usize);
+        for kind in 1..=KINDS {
+            assert!(spec.distortion.presets.iter().filter(|p| p.art == kind).count() >= 2, "two presets for kind {kind}");
+        }
+        for p in &spec.distortion.presets {
+            let mut inst = pad.clone();
+            apply_distortion(&mut inst, p.name).unwrap();
+            let d = distortion_of(Some(&inst));
+            assert_eq!((d.art, d.drive, d.mix), (p.art, p.drive, p.mix));
+            // the other controls stay
+            assert_eq!(inst.params.len(), pad.params.len() + 5 - pad.params.keys().filter(|k| k.starts_with("verzerrer.")).count());
+            let wet = render_instrument(Some(&inst), &notes, 4.0, SR);
+            assert!(wet.iter().all(|v| v.is_finite()), "{}", p.name);
+            let db = 20.0 * (rms(&wet) / r0).log10();
+            assert!(db.abs() < 4.5, "{}: {db:.1} dB", p.name);
+            let diff = (wet.iter().zip(&dry).map(|(a, b)| (a - b) * (a - b)).sum::<f32>() / dry.len() as f32).sqrt();
+            assert!(diff > 0.1 * r0, "{} is heard", p.name);
+        }
+        // the controls are the instrument's: checked like every other control, in every instrument
+        for s in specs() {
+            let given = BTreeMap::from([(DIST_ART.to_string(), 9.0), (DIST_DRIVE.to_string(), 2.0), (DIST_MIX.to_string(), 0.3)]);
+            let ok = validate_params(s.kind, &given).unwrap();
+            assert_eq!((ok[DIST_ART], ok[DIST_DRIVE], ok[DIST_MIX]), (KINDS as f32, 1.0, 0.3));
+        }
+        assert!(apply_distortion(&mut pad.clone(), "Gibt es nicht").unwrap_err().contains("Röhrenglut"));
+        assert!(apply_distortion(&mut pad.clone(), "röhrenglut").is_ok());
+        for (name, art) in [("Fuzz", 2), ("röhre", 1), ("tube", 1), ("aus", 0), ("6", 6), ("Filter sweep", 5), ("bitcrusher", 4)] {
+            assert_eq!(distortion_kind(name), Some(art), "{name}");
+        }
+        assert_eq!(distortion_kind("7"), None);
+        assert_eq!(distortion_kind("Gitarre"), None);
+    }
+
+    /// Renders every distortion preset for listening: a pad progression (the harmony pad
+    /// "Wärme"), then a plucked arpeggio, through the engine with the track's room. Writes
+    /// `verzerrer-00-ohne.wav` (dry) and `verzerrer-<nn>-<preset>.wav`.
+    /// KLANG_DIAG_WAV=<folder> cargo test --release -p klang-app distortion_demo -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn distortion_demo() {
+        let Ok(dir) = std::env::var("KLANG_DIAG_WAV") else { return };
+        let pad = harmony_pad();
+        let mut pluck = default_instrument(InstrumentKind::Pluck);
+        let (x, y) = field_preset(InstrumentKind::Pluck, "charakter", "Warm").unwrap();
+        apply_field(&mut pluck, "charakter", x, y).unwrap();
+        let arp: Vec<NoteSpec> = [57.0f32, 60.0, 64.0, 69.0, 64.0, 60.0, 53.0, 57.0, 60.0, 65.0, 60.0, 57.0, 48.0, 55.0, 60.0, 64.0]
+            .iter()
+            .enumerate()
+            .map(|(k, &m)| NoteSpec::new(k as f32 * 0.22, 0.4, m, 0.8))
+            .collect();
+        let file = |s: &str| s.to_lowercase().replace('ö', "oe").replace('ä', "ae").replace('ü', "ue").replace('ß', "ss").replace(' ', "-");
+        let mut list: Vec<(String, Option<&str>)> = vec![("00-ohne".into(), None)];
+        for (k, p) in DISTORTION_PRESETS.iter().enumerate() {
+            list.push((format!("{:02}-{}", k + 1, file(p.0)), Some(p.0)));
+        }
+        for (name, preset) in list {
+            let (mut l, mut r) = (Vec::new(), Vec::new());
+            for (base, notes, secs) in [(&pad, progression(2.2), 8.8f32), (&pluck, arp.clone(), 3.6)] {
+                let mut inst = base.clone();
+                if let Some(p) = preset {
+                    apply_distortion(&mut inst, p).unwrap();
+                }
+                // room for the shimmer and the reverb to ring out
+                let ring = secs + 2.0;
+                let t = render_track(Some(&inst), &notes, ring, SR, 0.5);
+                let n = (ring * SR) as usize;
+                let mut mid = t.mid;
+                mid.resize(n, 0.0);
+                let side = t.side.map(|mut s| {
+                    s.resize(n, 0.0);
+                    s
+                });
+                let clip = klang_engine::PlacedClip { start_frame: 0, data: mid.into(), side: side.map(Into::into), gain_l: 1.0, gain_r: 1.0, send: reverb_send(Some(&inst)) };
+                let (a, b) = klang_engine::render_offline(klang_engine::Arrangement { clips: vec![clip], notes: Vec::new() }, SR as u32, n as u64);
+                l.extend(a);
+                r.extend(b);
+            }
+            let peak = l.iter().chain(&r).fold(0.0f32, |m, v| m.max(v.abs()));
+            let rms = (l.iter().map(|v| v * v).sum::<f32>() / l.len() as f32).sqrt();
+            eprintln!("DIST {name:<24} rms {:6.1} dB  peak {peak:.2}", 20.0 * rms.log10());
+            diag_wav_stereo(&format!("{dir}/verzerrer-{name}.wav"), &l, &r);
+        }
+    }
+
     fn diag_wav_stereo(path: &str, l: &[f32], r: &[f32]) {
         let mut w: Vec<u8> = Vec::new();
         let (n, sr) = (l.len().min(r.len()) as u32, SR as u32);

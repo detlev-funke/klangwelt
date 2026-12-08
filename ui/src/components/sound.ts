@@ -1,6 +1,6 @@
 // Sound window: choose an instrument, shape the sound in fields (character,
 // timbre, room – each with its own starting points that only set its own
-// sliders), time course as a waveform (for the synth with drawn
+// sliders), a distortion (kind, presets, four controls), time course as a waveform (for the synth with drawn
 // curves and curve presets), all sliders in fine-tuning, measurements.
 
 import { backend } from "../bridge.js";
@@ -10,6 +10,7 @@ import { act, errorText, findTrack, instrumentSpecs, notify, project, run, saved
 import { KEYS_MODE, refitPitch } from "../pianoroll.js";
 import { picked, pickedTracks } from "../groups.js";
 import { effect } from "../signals.js";
+import { distortionBox, distortionLabel, distortionOf } from "./distortion.js";
 import type { Command, CurvePoint, FieldSpec, Instrument, InstrumentSpec, ParamSpec, PreviewPattern, SavedSound, VerlaufSpec, WaveView } from "../types.js";
 
 export interface SoundPanel {
@@ -37,9 +38,9 @@ export function defaultInstrument(spec: InstrumentSpec): Instrument {
 const VIEW_KEY = "klangwelt.klang.ansicht";
 /** What briefly sounds after a change: nothing, a single note (drums: bass drum) or the pattern. */
 type PlayMode = "aus" | "ton" | "muster";
-type ViewPrefs = { klangfarbe: boolean; raum: boolean; anspielen: PlayMode; feinschliff: boolean; zeitverlauf: boolean; klaenge: boolean };
+type ViewPrefs = { klangfarbe: boolean; raum: boolean; anspielen: PlayMode; feinschliff: boolean; zeitverlauf: boolean; klaenge: boolean; verzerrer: boolean };
 function viewPrefs(): ViewPrefs {
-  const d: ViewPrefs = { klangfarbe: true, raum: true, anspielen: "ton", feinschliff: false, zeitverlauf: true, klaenge: false };
+  const d: ViewPrefs = { klangfarbe: true, raum: true, anspielen: "ton", feinschliff: false, zeitverlauf: true, klaenge: false, verzerrer: true };
   try {
     const v = { ...d, ...(JSON.parse(localStorage.getItem(VIEW_KEY) ?? "{}") as Partial<Record<keyof ViewPrefs, unknown>>) };
     // used to be a checkbox: on → single note, off → off
@@ -815,6 +816,18 @@ export function soundPanel(trackId: number): SoundPanel {
     lib.el) as HTMLDetailsElement;
   libBox.addEventListener("toggle", () => setViewPref("klaenge", libBox.open));
 
+  // Distortion collapsible – collapsed, the heading still says which one is on
+  const dist = spec.distortion
+    ? distortionBox(spec.distortion, { set: (params, merge) => setParams(params, base().preset, merge), changed: () => autoPreview() })
+    : null;
+  const distState = h("span", { class: "muted" });
+  const distBox = dist
+    ? (h("details", { class: "snd-dist", open: prefs.verzerrer },
+        h("summary", { class: "snd-dist-head", title: t("Distortion at the start of the sound shaping – tube, fuzz, wavefolder, bitcrusher, filter sweep or octave shimmer") }, h("b", {}, t("Distortion")), distState),
+        dist.el) as HTMLDetailsElement)
+    : null;
+  distBox?.addEventListener("toggle", () => setViewPref("verzerrer", distBox.open));
+
   // Time course collapsible
   const timeBox = h("details", { class: "snd-time", open: prefs.zeitverlauf },
     h("summary", { class: "snd-time-head" }, h("b", {}, t("Over time")), testton),
@@ -847,6 +860,7 @@ export function soundPanel(trackId: number): SoundPanel {
           h("span", { class: "muted snd-play-label", title: t("What plays briefly after a change") }, t("play:")), playSwitch)),
       multiNote,
       fieldBox,
+      distBox,
       timeBox,
       fine),
     h("div", { class: "sound-side" },
@@ -934,6 +948,10 @@ export function soundPanel(trackId: number): SoundPanel {
         for (const { v, b } of vchips) {
           b.classList.toggle("on", same(laut, v.laut) && same(hell, v.hell) && Math.round(prm("verlauf.puls", 0)) === v.puls);
         }
+      }
+      if (dist) {
+        dist.update(inst.params, color);
+        distState.textContent = distortionLabel(spec.distortion, distortionOf(inst.params));
       }
       const url = snapshot.peek()?.agent.url;
       agentNote.textContent = url

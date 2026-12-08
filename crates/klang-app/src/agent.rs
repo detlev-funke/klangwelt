@@ -130,6 +130,7 @@ Sound workshop (instrument tracks): instruments pluck, organ (stops subbass, pri
 `describe_sound` measures the sound, `set_sound` changes parameters, `preview_sound` plays it. Every instrument has three fields (`set_sound_field`): \
 charakter (character, per instrument, e.g. drums weight crisp ↔ powerful × complexity; sets many controls at once), klangfarbe (timbre: farbe dark ↔ bright × rauheit smooth ↔ rough) \
 and raum (space: breite narrow ↔ wide × raum near ↔ far), each with named starting points – a field never changes the controls of the others. Plus waerme and schwebung. \
+Distortion (`set_distortion`, every instrument, first in the sound shaping): a preset (e.g. Röhrenglut, Fuzzwand, Glasfalter, 8-Bit, Atmende Fläche, Lichtkranz) or a kind – tube, fuzz, wavefolder, bitcrusher, filter sweep, octave shimmer – with drive, tone, mix and shape; the loudness stays when the drive changes. For chords and soundscapes: octave shimmer, filter sweep and a gentle tube. \
 The synth also has the drawn envelope: `set_sound` with verlauf (template such as 'Anschwellen', 'Glocke', 'Pulsieren') or curves (laut/hell as [second, value]). \
 Rhythm (window \"Rhythm\"): `list_drum_patterns` lists drum patterns of typical genres (House, Techno, Hip-Hop, Trap, Drum & Bass, Funk, Reggaeton, Latin …) \
 with tempo and tip; `write_drum_pattern` writes one (or your own rows like kick: 'x...x...x...x...') as a clip, `read_drum_pattern` reads a drum clip as a grid. \
@@ -484,6 +485,16 @@ fn tools(packs: &[&'static str]) -> Vec<Tool> {
                 "x": { "type": "number", "minimum": 0, "maximum": 1 }, "y": { "type": "number", "minimum": 0, "maximum": 1 },
                 "preset": { "type": "string", "description": "Starting point, e.g. 'Trap' (drums charakter), 'Staub' (klangfarbe), 'Kirche' (raum)" },
                 "preview": pattern }), &["trackId", "field"]), false),
+        tool("set_distortion", "Set distortion",
+            "Distortion of an instrument track – the first stage of its sound shaping, for chords and soundscapes as much as for single lines. Either a preset (list_instruments → distortion.presets: Röhrenglut, Heiße Röhre, Fuzzwand, Oktavfuzz, Glasfalter, Metallfalter, 8-Bit, Alter Sampler, Atmende Fläche, Wah-Welle, Lichtkranz, Glanzwolke) or a kind (off, tube, fuzz, wavefolder, bitcrusher, filter sweep, octave shimmer – or 0…6) and controls 0…1: drive, tone (dark ↔ bright; filter sweep: where the filter wanders), mix (dry ↔ wet, 0 = off), shape (per kind: tube asymmetry, fuzz octave, wavefolder shift, bitcrusher sample rate, filter sweep speed, shimmer amount). A preset first, then the given controls on top; the loudness stays when the drive changes. Returns the distortion and the measurements; with preview also plays it.",
+            schema(json!({ "trackId": id,
+                "preset": { "type": "string" },
+                "kind": { "type": ["string", "integer"] },
+                "drive": { "type": "number", "minimum": 0, "maximum": 1 },
+                "tone": { "type": "number", "minimum": 0, "maximum": 1 },
+                "mix": { "type": "number", "minimum": 0, "maximum": 1 },
+                "shape": { "type": "number", "minimum": 0, "maximum": 1 },
+                "preview": pattern }), &["trackId"]), false),
         tool("list_saved_sounds", "Show saved sounds",
             "The sound library: your own sounds, saved in the Sound window (\"My sounds\") or with save_sound – across all projects. Per sound: identifier, name, instrument and the position in the fields in words. With kind only those of one instrument.",
             schema(json!({ "kind": kind }), &[]), true),
@@ -1278,6 +1289,52 @@ impl<S: AgentShell> Agent<S> {
         Ok(out)
     }
 
+    fn set_distortion(&self, args: &Value) -> Result<Value, String> {
+        let track_id = Id(u64_arg(args, "trackId")?);
+        let track = self.st().instrument_track(track_id)?;
+        let mut inst = track.instrument.clone().unwrap_or_else(Instrument::pluck);
+        let mut changed = false;
+        if let Some(p) = args.get("preset").and_then(Value::as_str) {
+            sound::apply_distortion(&mut inst, p)?;
+            changed = true;
+        }
+        if let Some(k) = args.get("kind").filter(|k| !k.is_null()) {
+            let art = match k {
+                Value::Number(n) => n.as_u64().and_then(|v| sound::distortion_kind(&v.to_string())),
+                Value::String(s) => sound::distortion_kind(s),
+                _ => None,
+            }
+            .ok_or_else(|| format!("Unknown kind of distortion {k} (off, tube, fuzz, wavefolder, bitcrusher, filter sweep, octave shimmer)"))?;
+            inst.params.insert(sound::DIST_ART.into(), art as f32);
+            changed = true;
+        }
+        for (arg, key) in [("drive", sound::DIST_DRIVE), ("tone", sound::DIST_TON), ("mix", sound::DIST_MIX), ("shape", sound::DIST_FORM)] {
+            if let Some(v) = args.get(arg).filter(|v| !v.is_null()) {
+                let x = v.as_f64().filter(|x| x.is_finite()).ok_or_else(|| format!("\"{arg}\" must be a number"))?;
+                inst.params.insert(key.into(), (x as f32).clamp(0.0, 1.0));
+                changed = true;
+            }
+        }
+        if !changed {
+            return Err("Nothing to change – give a preset, a kind or controls.".into());
+        }
+        let label = tr!("Agent · {label}", label = tr!("Distortion"));
+        let cmd = Command::Batch { label, commands: vec![Command::SetTrack { track_id, patch: TrackPatch { instrument: Some(inst.clone()), ..Default::default() } }] };
+        self.st().execute(cmd, false)?;
+        let d = sound::distortion_of(Some(&inst));
+        let kind = sound::distortion_kinds().into_iter().find(|k| k.art == d.art).filter(|_| d.on());
+        let name = kind.as_ref().map(|k| translate(k.name)).unwrap_or_else(|| tr!("off"));
+        self.changed("set_distortion", tr!("Sound \"{name}\": {words}", name = track.name, words = format!("{} {name}", tr!("Distortion"))));
+        let report = self.st().describe_track(track_id)?;
+        let mut out = serde_json::to_value(&report).map_err(|e| e.to_string())?;
+        out["verzerrer"] = json!({ "kind": name, "art": d.art, "on": d.on(), "drive": d.drive, "tone": d.ton, "mix": d.mix, "shape": d.form,
+            "shapeMeans": kind.map(|k| translate(k.form)) });
+        if let Some(p) = args.get("preview").and_then(Value::as_str) {
+            out["vorgespielt"] = json!(self.st().preview_track(track_id, p)?);
+        }
+        Ok(out)
+    }
+
     fn search(&self, args: &Value) -> Result<Value, String> {
         let st = self.st();
         let query: Vec<MelodyNote> = if let Some(notes) = args.get("notes").and_then(Value::as_array) {
@@ -1994,6 +2051,7 @@ impl<S: AgentShell> Agent<S> {
             }
             "describe_sound" => serde_json::to_value(st.describe_track(Id(u64_arg(&args, "trackId")?))?).map_err(|e| e.to_string()),
             "set_sound" => self.set_sound(&args),
+            "set_distortion" => self.set_distortion(&args),
             "set_sound_field" => {
                 let track_id = Id(u64_arg(&args, "trackId")?);
                 let field = str_arg(&args, "field")?;
@@ -3275,5 +3333,25 @@ mod tests {
         // not onto the melody itself, and only known styles
         assert!(Handler::call(&a, "harmonize_melody", json!({ "trackId": mel, "targetTrackId": mel })).is_err());
         assert!(Handler::call(&a, "harmonize_melody", json!({ "trackId": mel, "style": "polka" })).is_err());
+    }
+
+    #[test]
+    fn the_agent_sets_a_distortion_by_preset_kind_and_controls() {
+        let a = agent();
+        let r = call(&a, "execute", json!({ "commands": [{ "type": "addTrack", "track": { "ref": "$pad", "name": "Akkorde", "kind": "instrument" } }] }));
+        let pad = r["ids"]["$pad"].as_u64().unwrap();
+        let inst = |a: &Agent<TestShell>| lock(&a.st().session).unwrap().project.track(Id(pad)).unwrap().instrument.clone().unwrap();
+        let r = call(&a, "set_distortion", json!({ "trackId": pad, "preset": "Lichtkranz", "mix": 0.5 }));
+        assert_eq!((r["verzerrer"]["art"].as_u64(), r["verzerrer"]["mix"].as_f64()), (Some(6), Some(0.5)), "{r}");
+        assert_eq!(inst(&a).params[sound::DIST_ART], 6.0);
+        let r = call(&a, "set_distortion", json!({ "trackId": pad, "kind": "fuzz", "drive": 0.9 }));
+        assert_eq!(r["verzerrer"]["art"].as_u64(), Some(2));
+        assert_eq!(inst(&a).params[sound::DIST_DRIVE], 0.9);
+        assert_eq!(inst(&a).params[sound::DIST_MIX], 0.5, "the mix stays");
+        call(&a, "set_distortion", json!({ "trackId": pad, "kind": 0 }));
+        assert!(!sound::distortion_of(Some(&inst(&a))).on());
+        assert!(Handler::call(&a, "set_distortion", json!({ "trackId": pad, "kind": "kazoo" })).is_err());
+        assert!(Handler::call(&a, "set_distortion", json!({ "trackId": pad, "preset": "Gibt es nicht" })).is_err());
+        assert!(Handler::call(&a, "set_distortion", json!({ "trackId": pad })).is_err());
     }
 }

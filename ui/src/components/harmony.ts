@@ -114,6 +114,9 @@ const SOUNDS: Array<[string, string, string]> = [
   ["nebel", t("Mist"), t("shimmering, far-away soundscape")],
   ["orgel", t("Organ"), t("flute stops, in a church")],
   ["zupf", t("Plucked"), t("guitar-like, close by")],
+  ["lichtkranz", t("Halo pad"), t("warm surface with a glowing octave halo, in a church")],
+  ["atem", t("Breathing strings"), t("strings through a slowly wandering filter, wide")],
+  ["fuzzwand", t("Fuzz wall"), t("shoegaze chords in a wall of fuzz, in a hall")],
 ];
 
 /** "More" (circle of fifths, paths, cadences) open – a setting of this device. */

@@ -78,8 +78,9 @@ export function deleteSelectedNotes(): boolean {
   noteSel.value = null;
   const len = findClip(project(), { trackId: s.trackId, clipId: s.clipId })?.clip;
   const kept = s.notes.filter((n) => !s.keys.has(noteKey(n)));
-  const notes = len?.source.type === "notes" ? carried(s.trackId, len.source.lengthBeats, s.notes, kept) : kept;
-  void run({ type: "setClipNotes", trackId: s.trackId, clipId: s.clipId, notes });
+  const c = len?.source.type === "notes" ? carried(s.trackId, s.clipId, s.notes, kept) : { notes: kept, more: [] };
+  const setNotes = { type: "setClipNotes" as const, trackId: s.trackId, clipId: s.clipId, notes: c.notes };
+  void run(c.more.length ? { type: "batch", label: t("Delete notes"), commands: [setNotes, ...c.more] } : setNotes);
   return true;
 }
 

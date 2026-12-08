@@ -1975,7 +1975,7 @@ const dict: Dict = {
   "Dubstep": "Dubstep",
   "Halftime like trap, but harder: snare on beat 3, sparse kicks, lots of room for the bass. Around 140 BPM.": "Halftime jak w trapie, ale twardziej: werbel na mierze 3, oszczędne stopy, dużo miejsca na bas. Około 140 BPM.",
   "Kick on 1, snare on the 3 – in between there's room for the bass.": "Stopa na 1, werbel na 3 – pomiędzy jest miejsce na bas.",
-  "Length of {steps} steps – allowed: 16, 32, 48 or 64": "Długość w krokach: {steps} – dozwolone 16, 32, 48 lub 64",
+  "Length of {steps} steps – allowed: whole bars of 16 steps, at most {max}": "Długość w krokach: {steps} – dozwolone całe takty po 16 kroków, najwyżej {max}",
   "Unknown drum \"{key}\" (allowed: {list})": "Nieznany bęben „{key}” (dozwolone: {list})",
   "No genre \"{genre}\" (available: {list})": "Brak gatunku „{genre}” (dostępne: {list})",
   "No pattern \"{name}\". Available: {list}": "Brak wzoru „{name}”. Dostępne: {list}",
@@ -3352,6 +3352,10 @@ const dict: Dict = {
   "Drum patterns of typical genres and a step grid: one row per drum, 16 sixteenths per bar. Without a selected drum clip, the first pattern or step starts one in the drum track chosen on the right (or in a new track with the genre's sound); with a clip selected, every click edits that clip.": "Wzorce perkusyjne typowych gatunków i siatka kroków: jeden wiersz na bęben, 16 szesnastek na takt. Bez zaznaczonego klipu perkusji pierwszy wzorzec lub pierwszy krok zaczyna go na ścieżce perkusji wybranej po prawej (albo na nowej ścieżce z brzmieniem gatunku); z zaznaczonym klipem każde kliknięcie edytuje ten klip.",
   "Puts the pattern in: as the new content of the selected drum clip, otherwise as a new clip in the target track.": "Wstawia wzorzec: jako nową zawartość zaznaczonego klipu perkusji, w przeciwnym razie jako nowy klip na ścieżce docelowej.",
   "Without a selected drum clip, the first pattern or step starts a clip here: after the last clip of a drum track, or in a new track with the genre's sound.": "Bez zaznaczonego klipu perkusji pierwszy wzorzec lub pierwszy krok zaczyna tutaj klip: po ostatnim klipie ścieżki perkusji albo na nowej ścieżce z brzmieniem gatunku.",
+  // Rhythm window: beats longer than eight bars
+  "Previous bar": "Poprzedni takt",
+  "Next bar": "Następny takt",
+  "Bar {bar} of {n}": "Takt {bar} z {n}",
 };
 
 export default dict;

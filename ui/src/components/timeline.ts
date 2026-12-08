@@ -1208,8 +1208,8 @@ class KwTimeline extends HTMLElement {
     const label = plural(n, "Note dragged out of the track – deleted", "{n} notes dragged out of the track – deleted");
     const len = snapshot.peek()?.project.tracks.find((t) => t.id === trackId)?.clips.find((c) => c.id === clipId);
     const kept = orig.filter((_, i) => !gone.has(i));
-    const notes = len?.source.type === "notes" ? carried(trackId, len.source.lengthBeats, orig, kept) : kept;
-    void run({ type: "batch", label, commands: [{ type: "setClipNotes", trackId, clipId, notes }] }).then((ok) => {
+    const c = len?.source.type === "notes" ? carried(trackId, clipId, orig, kept) : { notes: kept, more: [] };
+    void run({ type: "batch", label, commands: [{ type: "setClipNotes", trackId, clipId, notes: c.notes }, ...c.more] }).then((ok) => {
       if (ok) notify(plural(n, "Dragged out of the track: note deleted – Ctrl+Z brings it back", "Dragged out of the track: {n} notes deleted – Ctrl+Z brings them back"));
     });
   }
@@ -1223,7 +1223,7 @@ class KwTimeline extends HTMLElement {
     const p = snapshot.peek()?.project;
     const clip = p?.tracks.find((t) => t.id === trackId)?.clips.find((c) => c.id === clipId);
     if (!p || !clip || clip.source.type !== "notes") return;
-    const notes = carried(trackId, clip.source.lengthBeats, clip.source.notes, draft);
+    const { notes, more } = carried(trackId, clipId, clip.source.notes, draft);
     const span = clipSpan(notes, clip.source.lengthBeats, p.beatsPerBar, clip.startBeats);
     const shift = -span.lo;
     const moved = shift ? notes.map((n) => ({ ...n, startBeats: n.startBeats + shift })) : notes;
@@ -1232,9 +1232,9 @@ class KwTimeline extends HTMLElement {
     const setNotes = { type: "setClipNotes" as const, trackId, clipId, notes: moved, ...(lengthBeats ? { lengthBeats } : {}) };
     noteSel.value = sel.length ? { trackId, clipId, keys: sel.map(noteKey) } : null;
     if (shift) {
-      void run({ type: "batch", label: t("Notes (clip extended to the left)"), commands: [{ type: "setClip", trackId, clipId, patch: { startBeats: clip.startBeats - shift } }, setNotes] });
+      void run({ type: "batch", label: t("Notes (clip extended to the left)"), commands: [{ type: "setClip", trackId, clipId, patch: { startBeats: clip.startBeats - shift } }, setNotes, ...more] });
     } else {
-      void run(setNotes);
+      void run(more.length ? { type: "batch", label: t("Edit notes"), commands: [setNotes, ...more] } : setNotes);
     }
   }
 

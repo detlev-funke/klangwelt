@@ -70,6 +70,90 @@ export function carryToFollowingBars<N extends { pitch: number; startBeats: numb
 }
 
 /**
+ * Incremental editing across clips: the note clips that follow `clip` without a gap, each a
+ * whole number of bars after its start – copies pasted after it, say. `offset`: beats from
+ * the start of `clip`. The carry goes on into them as if they were one long clip.
+ */
+export function clipsAfter<C extends { id: number; startBeats: number; source: { type: string; lengthBeats?: number } }>(clips: readonly C[], clip: C, bar: number): Array<{ clip: C; offset: number }> {
+  const out: Array<{ clip: C; offset: number }> = [];
+  const seen = new Set([clip.id]);
+  let end = clip.startBeats + (clip.source.lengthBeats ?? 0);
+  for (;;) {
+    const next = clips.find((c) => !seen.has(c.id) && c.source.type === "notes" && Math.abs(c.startBeats - end) < 1e-6);
+    if (!next) break;
+    const offset = next.startBeats - clip.startBeats;
+    if (Math.abs(offset / bar - Math.round(offset / bar)) > 1e-6) break;
+    seen.add(next.id);
+    out.push({ clip: next, offset });
+    end = next.startBeats + (next.source.lengthBeats ?? 0);
+  }
+  return out;
+}
+
+/**
+ * `carryToFollowingBars` over a clip and the clips after it (see `clipsAfter`), as one long
+ * clip: `notes` of the clip itself and the new notes of every following clip the edit
+ * reached (only those). Notes of the clip outside its length stay as they are, uncarried.
+ */
+export function carryAcrossClips<N extends { pitch: number; startBeats: number }>(
+  orig: readonly N[],
+  next: readonly N[],
+  length: number,
+  after: ReadonlyArray<{ id: number; offset: number; length: number; notes: readonly N[] }>,
+  bar: number,
+): { notes: N[]; more: Array<{ id: number; notes: N[] }> } {
+  if (!after.length) return { notes: carryToFollowingBars(orig, next, length, bar), more: [] };
+  const inside = (n: N, len: number) => n.startBeats > -1e-9 && n.startBeats < len - 1e-9;
+  const own = new Set(next.filter((n) => inside(n, length)));
+  const outside = next.filter((n) => !own.has(n));
+  // the following clips' notes, shifted to where they sound – the same objects before and after
+  const from = new Map<N, { clip: number; n: N }>();
+  const shifted: N[] = [];
+  after.forEach((c, i) => {
+    for (const n of c.notes) {
+      if (!inside(n, c.length)) continue;
+      const s = { ...n, startBeats: n.startBeats + c.offset };
+      from.set(s, { clip: i, n });
+      shifted.push(s);
+    }
+  });
+  const last = after[after.length - 1]!;
+  const total = last.offset + last.length;
+  const result = carryToFollowingBars([...orig.filter((n) => inside(n, length)), ...shifted], [...own, ...shifted], total, bar);
+  const mine: N[] = [...outside];
+  let mineChanged = false;
+  const theirs = after.map(() => ({ notes: [] as N[], changed: false }));
+  for (const n of result) {
+    if (own.has(n)) mine.push(n);
+    else if (from.has(n)) {
+      const f = from.get(n)!;
+      theirs[f.clip]!.notes.push(f.n);
+    } else {
+      // added by the carry: into the clip it lands in
+      const i = after.findIndex((c) => n.startBeats >= c.offset - 1e-9 && n.startBeats < c.offset + c.length - 1e-9);
+      if (i < 0) {
+        mine.push(n);
+        mineChanged = true;
+      } else {
+        theirs[i]!.notes.push({ ...n, startBeats: n.startBeats - after[i]!.offset });
+        theirs[i]!.changed = true;
+      }
+    }
+  }
+  const byTime = (a: N, b: N) => a.startBeats - b.startBeats || a.pitch - b.pitch;
+  const more: Array<{ id: number; notes: N[] }> = [];
+  after.forEach((c, i) => {
+    const kept = theirs[i]!;
+    const before = c.notes.filter((n) => inside(n, c.length)).length;
+    if (!kept.changed && kept.notes.length === before) return;
+    // notes outside the clip's length were not part of the carry: they stay
+    more.push({ id: c.id, notes: [...kept.notes, ...c.notes.filter((n) => !inside(n, c.length))].sort(byTime) });
+  });
+  if (!mineChanged && mine.length === next.length) return { notes: [...next], more };
+  return { notes: mine.sort(byTime), more };
+}
+
+/**
  * Play range with a new start: the stop stays when it lies after it, otherwise it goes to
  * the end of the piece (`end`, beats) – or one bar later when the start is already past that.
  */

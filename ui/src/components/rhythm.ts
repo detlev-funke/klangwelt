@@ -350,20 +350,29 @@ export function rhythmPanel(): { el: HTMLElement; update(): void } {
           return line;
         }),
       );
-      pages.replaceChildren(
-        ...Array.from({ length: nBars }, (_, b) => {
-          const btn = h("button", { class: "seg-btn", title: t("Show bar {bar}", { bar: b + 1 }) }, t("Bar {bar}", { bar: b + 1 }));
-          btn.dataset.page = String(b);
-          btn.addEventListener("click", () => {
-            page = b;
-            render();
-          });
-          return btn;
-        }),
-      );
+      const pageBtn = (b: number, label: string, title: string) => {
+        const btn = h("button", { class: "seg-btn", title }, label) as HTMLButtonElement;
+        btn.dataset.page = String(b);
+        btn.addEventListener("click", () => {
+          page = b;
+          render();
+        });
+        return btn;
+      };
+      // up to eight bars one button each, longer beats: back, "bar 5 of 16", on
+      if (nBars <= 8) pages.replaceChildren(...Array.from({ length: nBars }, (_, b) => pageBtn(b, t("Bar {bar}", { bar: b + 1 }), t("Show bar {bar}", { bar: b + 1 }))));
+      else {
+        const back = pageBtn(Math.max(0, page - 1), "‹", t("Previous bar"));
+        const on = pageBtn(Math.min(nBars - 1, page + 1), "›", t("Next bar"));
+        back.disabled = page === 0;
+        on.disabled = page === nBars - 1;
+        back.classList.add("rh-page-step");
+        on.classList.add("rh-page-step");
+        pages.replaceChildren(back, h("span", { class: "rh-page-of" }, t("Bar {bar} of {n}", { bar: page + 1, n: nBars })), on);
+      }
     }
     pages.hidden = nBars < 2;
-    for (const b of pages.children) (b as HTMLElement).classList.toggle("on", Number((b as HTMLElement).dataset.page) === page);
+    if (nBars <= 8) for (const b of pages.children) (b as HTMLElement).classList.toggle("on", Number((b as HTMLElement).dataset.page) === page);
     // incremental: what a bar changes against the one before – a step of its own (added) or one left out
     const diff = incremental.peek() && page > 0;
     for (const c of cells) {
@@ -497,7 +506,7 @@ export function rhythmPanel(): { el: HTMLElement; update(): void } {
 
   // ------------------------------------------------------------ Setup after loading
   const build = () => {
-    [1, 2, 4].forEach((n) => {
+    [1, 2, 4, 8, 16].forEach((n) => {
       const b = h(
         "button",
         { class: "seg-btn", title: plural(n, "{n} bar ({steps} steps)", "{n} bars ({steps} steps)", { steps: n * STEPS }) },

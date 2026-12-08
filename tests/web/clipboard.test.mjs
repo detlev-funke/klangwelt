@@ -136,3 +136,27 @@ test("incremental beats: a step in bar 1 also goes into the following bars that 
   await app.waitFor((t, c, n0) => T.st.snapshot.peek().project.tracks.find((x) => x.id === t).clips.find((x) => x.id === c).source.notes.length === n0 + 5, { what: "nur ein Rim" }, trackId, clipId, n0);
   await sleep(100);
 });
+
+test("incremental beats go on into the copies pasted right after the clip – beyond four bars", async () => {
+  const { trackId, clipId } = await beatProject(4);
+  assert.equal(await ctrl("c"), true);
+  await app.waitFor(() => /kopiert/.test(T.st.message.peek()?.text ?? ""), { what: "kopiert" });
+  await ctrl("v");
+  await ctrl("v");
+  await app.waitFor((id) => T.st.snapshot.peek().project.tracks.find((t) => t.id === id).clips.length === 3, { what: "zwei Kopien" }, trackId);
+  await app.eval((t, c) => (T.st.selection.value = { trackId: t, clipId: c }), trackId, clipId);
+  await app.eval(() => T.st.showPanel("rhythmus"));
+  await app.waitFor(() => T.$(".rh-badge")?.textContent === "Clip" && T.$$(".rh-step").length >= 16, { what: "Raster mit dem Clip" });
+  if (!(await app.eval(() => T.$(".rh-incr-box").checked))) await app.clickOn(".rh-incr-box");
+  await app.clickOn('.rh-step[data-row="rim"][data-step="3"]');
+  const rims = await app.waitFor((id) => {
+    const per = [...T.st.snapshot.peek().project.tracks.find((t) => t.id === id).clips]
+      .sort((a, b) => a.startBeats - b.startBeats)
+      .map((c) => c.source.notes.filter((n) => n.pitch !== 36 && n.pitch !== 46 && n.pitch !== 42).map((n) => n.startBeats));
+    return per.every((r) => r.length === 4) ? per : null;
+  }, { what: "Rim in allen zwölf Takten" }, trackId);
+  assert.deepEqual(rims, [[0.75, 4.75, 8.75, 12.75], [0.75, 4.75, 8.75, 12.75], [0.75, 4.75, 8.75, 12.75]]);
+  assert.match(await undoLabel(), /11/);
+  await app.eval(() => T.st.act(T.backend.undo()));
+  await app.clickOn(".rh-incr-box");
+});

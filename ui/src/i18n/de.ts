@@ -1971,7 +1971,7 @@ const dict: Dict = {
   "Dubstep": "Dubstep",
   "Halftime like trap, but harder: snare on beat 3, sparse kicks, lots of room for the bass. Around 140 BPM.": "Halftime wie Trap, aber härter: Snare auf Zählzeit 3, sparsame Kicks, viel Platz für den Bass. Rund 140 BPM.",
   "Kick on 1, snare on the 3 – in between there's room for the bass.": "Kick auf 1, Snare auf der 3 – dazwischen ist Platz für den Bass.",
-  "Length of {steps} steps – allowed: 16, 32, 48 or 64": "Länge {steps} Schritte – erlaubt sind 16, 32, 48 oder 64",
+  "Length of {steps} steps – allowed: whole bars of 16 steps, at most {max}": "Länge {steps} Schritte – erlaubt sind ganze Takte zu 16 Schritten, höchstens {max}",
   "Unknown drum \"{key}\" (allowed: {list})": "Unbekannte Trommel „{key}“ (erlaubt: {list})",
   "No genre \"{genre}\" (available: {list})": "Kein Genre „{genre}“ (vorhanden: {list})",
   "No pattern \"{name}\". Available: {list}": "Kein Muster „{name}“. Vorhanden: {list}",
@@ -3208,6 +3208,10 @@ const dict: Dict = {
   "Drum patterns of typical genres and a step grid: one row per drum, 16 sixteenths per bar. Without a selected drum clip, the first pattern or step starts one in the drum track chosen on the right (or in a new track with the genre's sound); with a clip selected, every click edits that clip.": "Schlagzeugmuster typischer Genres und ein Schrittraster: eine Zeile pro Trommel, 16 Sechzehntel pro Takt. Ohne ausgewählten Schlagzeug-Clip beginnt das erste Muster oder der erste Schritt einen in der rechts gewählten Schlagzeugspur (oder in einer neuen Spur mit dem Klang des Genres); mit ausgewähltem Clip bearbeitet jeder Klick diesen Clip.",
   "Puts the pattern in: as the new content of the selected drum clip, otherwise as a new clip in the target track.": "Setzt das Muster ein: als neuen Inhalt des ausgewählten Schlagzeug-Clips, sonst als neuen Clip in der Zielspur.",
   "Without a selected drum clip, the first pattern or step starts a clip here: after the last clip of a drum track, or in a new track with the genre's sound.": "Ohne ausgewählten Schlagzeug-Clip beginnt das erste Muster oder der erste Schritt hier einen Clip: nach dem letzten Clip einer Schlagzeugspur oder in einer neuen Spur mit dem Klang des Genres.",
+  // Rhythm window: beats longer than eight bars
+  "Previous bar": "Vorheriger Takt",
+  "Next bar": "Nächster Takt",
+  "Bar {bar} of {n}": "Takt {bar} von {n}",
 };
 
 export default dict;

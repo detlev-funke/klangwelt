@@ -1229,6 +1229,7 @@ a.set-option { color: var(--muted); text-decoration: none; }
 .rh-gap { flex: 1; }
 .rh-target[hidden], .rh-pages[hidden], .rh-more[hidden] { display: none; }
 .rh-pages.seg.mini { align-self: flex-start; }
+.rh-page-of { padding: 0 8px; align-self: center; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rh-grid { display: flex; flex-direction: column; gap: 3px; overflow-x: auto; padding-bottom: 2px; }
 .rh-row { display: grid; grid-template-columns: 96px repeat(16, minmax(18px, 40px)); gap: 3px; }
 .rh-label { overflow: hidden; padding: 0 6px; border: 0; border-radius: 5px; background: none; color: var(--muted); font-size: 11.5px; text-align: left; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }

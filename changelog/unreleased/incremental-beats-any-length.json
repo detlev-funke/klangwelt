@@ -1,0 +1,22 @@
+{
+  "type": "changed",
+  "title": {
+    "en": "Incremental beats: as long as you like, also into pasted copies",
+    "de": "Inkrementelle Beats: beliebig lang, auch in eingefügte Kopien",
+    "fr": "Rythmes incrémentiels : aussi longs que voulu, aussi dans les copies collées",
+    "it": "Ritmi incrementali: lunghi a piacere, anche nelle copie incollate",
+    "es": "Ritmos incrementales: tan largos como quieras, también en las copias pegadas",
+    "nl": "Incrementele beats: zo lang als je wilt, ook in geplakte kopieën",
+    "pl": "Rytmy przyrostowe: dowolnie długie, także we wklejonych kopiach"
+  },
+  "text": {
+    "en": "a hit you add or delete in one bar no longer stops after four bars: it goes on through the whole clip and into the drum clips right after it – copies put there with Ctrl+V, say – up to the first bar with a variation of its own, all in one undo step. The Rhythm window shows beats of up to 64 bars (choose 8 or 16 bars there too) and pages through longer ones bar by bar.",
+    "de": "Ein Schlag, den du in einem Takt hinzufügst oder löschst, hört nicht mehr nach vier Takten auf: Er geht durch den ganzen Clip und weiter in die Schlagzeug-Clips direkt dahinter – etwa mit Strg+V eingefügte Kopien – bis zum ersten Takt mit einer eigenen Variation, alles in einem Rückgängig-Schritt. Das Fenster „Rhythmus“ zeigt Beats bis 64 Takte (dort auch 8 oder 16 Takte wählbar) und blättert bei längeren Takt für Takt.",
+    "fr": "un coup ajouté ou supprimé dans une mesure ne s’arrête plus après quatre mesures : il se poursuit dans tout le clip et dans les clips de batterie juste après – des copies collées avec Ctrl+V, par exemple – jusqu’à la première mesure avec une variation propre, le tout en une seule étape d’annulation. La fenêtre Rythme affiche des rythmes jusqu’à 64 mesures (on peut aussi y choisir 8 ou 16 mesures) et parcourt les plus longs mesure par mesure.",
+    "it": "un colpo aggiunto o tolto in una battuta non si ferma più dopo quattro battute: prosegue per tutta la clip e nelle clip di batteria subito dopo – copie incollate con Ctrl+V, per esempio – fino alla prima battuta con una variazione propria, tutto in un solo passo di annullamento. La finestra Ritmo mostra ritmi fino a 64 battute (lì si possono scegliere anche 8 o 16 battute) e scorre quelli più lunghi battuta per battuta.",
+    "es": "un golpe que añades o quitas en un compás ya no se detiene tras cuatro compases: sigue por todo el clip y por los clips de batería justo detrás – copias pegadas con Ctrl+V, por ejemplo – hasta el primer compás con una variación propia, todo en un solo paso de deshacer. La ventana Ritmo muestra ritmos de hasta 64 compases (ahí también se pueden elegir 8 o 16 compases) y recorre los más largos compás a compás.",
+    "nl": "een slag die je in een maat toevoegt of weghaalt, stopt niet meer na vier maten: hij gaat door de hele clip en verder in de drumclips direct erna – kopieën die je daar met Ctrl+V hebt geplakt, bijvoorbeeld – tot de eerste maat met een eigen variatie, alles in één stap voor ongedaan maken. Het venster Ritme toont beats tot 64 maten (daar ook 8 of 16 maten te kiezen) en bladert bij langere maat voor maat.",
+    "pl": "uderzenie dodane lub usunięte w jednym takcie nie kończy się już po czterech taktach: idzie przez cały klip i dalej w klipy perkusji tuż za nim – na przykład kopie wklejone przez Ctrl+V – aż do pierwszego taktu z własną wariacją, wszystko w jednym kroku cofania. Okno Rytm pokazuje rytmy do 64 taktów (można tam też wybrać 8 lub 16 taktów), a dłuższe przegląda takt po takcie."
+  },
+  "dev": "rhythm.rs: MAX_BARS 64, rhythm_toggle `following` also runs through clips_after (gapless note clips a whole number of bars on); editmath.clipsAfter/carryAcrossClips for timeline and note-entry edits (incremental.carried returns extra setClipNotes in the same batch)."
+}

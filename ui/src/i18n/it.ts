@@ -1975,7 +1975,7 @@ const dict: Dict = {
   "Dubstep": "Dubstep",
   "Halftime like trap, but harder: snare on beat 3, sparse kicks, lots of room for the bass. Around 140 BPM.": "Halftime come la trap, ma più duro: rullante sul movimento 3, pochi colpi di cassa, molto spazio per il basso. Circa 140 BPM.",
   "Kick on 1, snare on the 3 – in between there's room for the bass.": "Cassa sull'1, rullante sul 3 – in mezzo c'è spazio per il basso.",
-  "Length of {steps} steps – allowed: 16, 32, 48 or 64": "Lunghezza {steps} passi – sono ammessi 16, 32, 48 o 64",
+  "Length of {steps} steps – allowed: whole bars of 16 steps, at most {max}": "Lunghezza {steps} passi – sono ammesse battute intere da 16 passi, al massimo {max}",
   "Unknown drum \"{key}\" (allowed: {list})": "Tamburo sconosciuto «{key}» (ammessi: {list})",
   "No genre \"{genre}\" (available: {list})": "Nessun genere «{genre}» (disponibili: {list})",
   "No pattern \"{name}\". Available: {list}": "Nessun pattern «{name}». Disponibili: {list}",
@@ -3352,6 +3352,10 @@ const dict: Dict = {
   "Drum patterns of typical genres and a step grid: one row per drum, 16 sixteenths per bar. Without a selected drum clip, the first pattern or step starts one in the drum track chosen on the right (or in a new track with the genre's sound); with a clip selected, every click edits that clip.": "Pattern di batteria di generi tipici e una griglia di step: una riga per tamburo, 16 sedicesimi per battuta. Senza una clip di batteria selezionata, il primo pattern o il primo step ne avvia una nella traccia di batteria scelta a destra (o in una nuova traccia con il suono del genere); con una clip selezionata, ogni clic modifica quella clip.",
   "Puts the pattern in: as the new content of the selected drum clip, otherwise as a new clip in the target track.": "Inserisce il pattern: come nuovo contenuto della clip di batteria selezionata, altrimenti come nuova clip nella traccia di destinazione.",
   "Without a selected drum clip, the first pattern or step starts a clip here: after the last clip of a drum track, or in a new track with the genre's sound.": "Senza una clip di batteria selezionata, il primo pattern o il primo step avvia qui una clip: dopo l'ultima clip di una traccia di batteria, o in una nuova traccia con il suono del genere.",
+  // Rhythm window: beats longer than eight bars
+  "Previous bar": "Battuta precedente",
+  "Next bar": "Battuta successiva",
+  "Bar {bar} of {n}": "Battuta {bar} di {n}",
 };
 
 export default dict;

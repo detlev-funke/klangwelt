@@ -19,7 +19,8 @@ use std::collections::BTreeMap;
 /// Sixteenths per bar (4/4).
 pub const STEPS_PER_BAR: usize = 16;
 const STEP_BEATS: f64 = 0.25;
-pub const MAX_BARS: usize = 4;
+/// Longest grid: a beat is written and edited in one piece up to this many bars.
+pub const MAX_BARS: usize = 64;
 
 /// Rows of the grid: id, name (a key, translated on output), key; `main` = always visible.
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -258,10 +259,10 @@ pub struct Grid {
 }
 
 impl Grid {
-    /// Checks rows and length (1–4 bars); steps sorted, duplicates removed.
+    /// Checks rows and length (whole bars, at most [`MAX_BARS`]); steps sorted, duplicates removed.
     pub fn checked(mut self) -> Result<Grid, String> {
         if self.steps == 0 || self.steps % STEPS_PER_BAR != 0 || self.steps > MAX_BARS * STEPS_PER_BAR {
-            return Err(tr!("Length of {steps} steps – allowed: 16, 32, 48 or 64", steps = self.steps));
+            return Err(tr!("Length of {steps} steps – allowed: whole bars of 16 steps, at most {max}", steps = self.steps, max = MAX_BARS * STEPS_PER_BAR));
         }
         for (k, v) in self.rows.iter_mut() {
             if row(k).is_none() {
@@ -480,6 +481,31 @@ pub fn following_steps(notes: &[Note], row_key: &str, step: usize, steps: usize)
     out
 }
 
+/// Incremental editing across clips: the note clips of the track that follow `clip` without a
+/// gap, each a whole number of bars after its start (copies pasted after it, say) – with their
+/// offset in steps from the start of `clip` and their length in steps. The carry goes on into
+/// them as if they were one long clip.
+fn clips_after(track: &Track, clip: &Clip, steps: usize) -> Vec<(Id, usize, usize)> {
+    let mut out = Vec::new();
+    let mut end = clip.start_beats + steps as f64 * STEP_BEATS;
+    let mut seen = vec![clip.id];
+    loop {
+        let next = track.clips.iter().find(|c| !seen.contains(&c.id) && (c.start_beats - end).abs() < 1e-6 && matches!(c.source, ClipSource::Notes { .. }));
+        let Some(c) = next else { break };
+        let ClipSource::Notes { length_beats, .. } = &c.source else { break };
+        let off = (c.start_beats - clip.start_beats) / STEP_BEATS;
+        let off_steps = off.round() as usize;
+        if (off - off_steps as f64).abs() > 1e-6 || off_steps % STEPS_PER_BAR != 0 {
+            break;
+        }
+        let n = ((length_beats / STEP_BEATS).round() as usize).max(1);
+        seen.push(c.id);
+        out.push((c.id, off_steps, n));
+        end = c.start_beats + n as f64 * STEP_BEATS;
+    }
+    out
+}
+
 /// New swing: the drums' notes move to their step plus swing; velocity and expression stay.
 pub fn apply_swing(notes: &[Note], swing: f64) -> Vec<Note> {
     notes
@@ -538,7 +564,7 @@ fn drum_clip(st: &AppState, track_id: Id, clip_id: Id) -> CmdResult<(Track, Clip
 }
 
 impl AppState {
-    /// Grid of a drum clip (at most four bars).
+    /// Grid of a drum clip (at most [`MAX_BARS`] bars).
     pub fn rhythm_read(&self, track_id: Id, clip_id: Id) -> CmdResult<ClipGrid> {
         let (_, clip, notes, len) = drum_clip(self, track_id, clip_id)?;
         let bars = ((len / (STEPS_PER_BAR as f64 * STEP_BEATS)).ceil() as usize).clamp(1, MAX_BARS);
@@ -550,15 +576,37 @@ impl AppState {
     /// Sets or clears a step – `following`: also in the following bars that were the same
     /// there (incremental editing, see [`following_steps`]).
     pub fn rhythm_toggle(&self, track_id: Id, clip_id: Id, row_key: &str, step: usize, on: bool, swing: f64, following: bool) -> CmdResult<Snapshot> {
-        let (track, _, notes, len) = drum_clip(self, track_id, clip_id)?;
+        let (track, clip, notes, len) = drum_clip(self, track_id, clip_id)?;
         let steps = ((len / STEP_BEATS).round() as usize).max(STEPS_PER_BAR);
         if step >= steps {
             return Err(tr!("Step {step} is beyond the end of the clip ({steps} steps)", step = step + 1, steps = steps));
         }
-        let more = if following { following_steps(&notes, row_key, step, steps) } else { Vec::new() };
-        let mut notes = toggle(&notes, row_key, step, on, swing, steps)?;
-        for &s in &more {
-            notes = toggle(&notes, row_key, s, on, swing, steps)?;
+        // the clip and, incrementally, the clips right after it – as one long run of steps
+        let mut parts: Vec<(Id, usize, usize, Vec<Note>)> = vec![(clip_id, 0, steps, notes)];
+        if following {
+            for (id, off, n) in clips_after(&track, &clip, steps) {
+                let Some(ClipSource::Notes { notes, .. }) = track.clips.iter().find(|c| c.id == id).map(|c| &c.source) else { continue };
+                parts.push((id, off, n, notes.clone()));
+            }
+        }
+        let total = parts.last().map(|p| p.1 + p.2).unwrap_or(steps);
+        let more = if following {
+            let joined: Vec<Note> = parts
+                .iter()
+                .flat_map(|(_, off, n, notes)| {
+                    notes.iter().filter(|x| step_of(x.start_beats).is_some_and(|s| s < *n)).map(move |x| Note { start_beats: x.start_beats + *off as f64 * STEP_BEATS, ..x.clone() })
+                })
+                .collect();
+            following_steps(&joined, row_key, step, total)
+        } else {
+            Vec::new()
+        };
+        let mut changed = vec![false; parts.len()];
+        for &s in std::iter::once(&step).chain(more.iter()) {
+            let Some(i) = parts.iter().position(|p| s >= p.1 && s < p.1 + p.2) else { continue };
+            let (_, off, n, notes) = &mut parts[i];
+            *notes = toggle(notes, row_key, s - *off, on, swing, *n)?;
+            changed[i] = true;
         }
         let what = row(row_key).map(|r| klang_i18n::translate(r.label)).unwrap_or_else(|| row_key.to_string());
         let mut label = if on {
@@ -569,7 +617,13 @@ impl AppState {
         if !more.is_empty() {
             label = trn!(more.len(), "{label} – and in the following bar", "{label} – and in the {n} following bars", label = label);
         }
-        self.execute(Command::Batch { label, commands: vec![Command::SetClipNotes { track_id, clip_id, notes, length_beats: None }] }, false)
+        let commands = parts
+            .into_iter()
+            .zip(changed)
+            .filter(|(_, c)| *c)
+            .map(|((clip_id, _, _, notes), _)| Command::SetClipNotes { track_id, clip_id, notes, length_beats: None })
+            .collect();
+        self.execute(Command::Batch { label, commands }, false)
     }
 
     /// Change the swing of a drum clip (`merge`: part of a slider movement).
@@ -806,6 +860,36 @@ mod tests {
         // without: just that step
         st.rhythm_toggle(w.track_id, w.clip_id, "clap", 20, false, 0.0, false).unwrap();
         assert_eq!(claps(&st), vec![1.0, 9.0, 13.0]);
+    }
+
+    #[test]
+    fn incremental_goes_on_into_the_clips_pasted_after_it_and_beyond_four_bars() {
+        let st = AppState::new();
+        let mut grid = Grid { steps: 128, rows: BTreeMap::new() };
+        grid.rows.insert("kick".into(), (0..8).map(|b| b * 16).collect());
+        let w = st.rhythm_write(grid.clone(), 0.0, None, None, 0.0, "Beat", None, None, "").unwrap();
+        // two copies right after it (8 bars each), then one with a gap – not reached
+        let b = st.rhythm_write(grid.clone(), 0.0, Some(w.track_id), None, 32.0, "Beat", None, None, "").unwrap();
+        let c = st.rhythm_write(grid.clone(), 0.0, Some(w.track_id), None, 64.0, "Beat", None, None, "").unwrap();
+        let far = st.rhythm_write(grid, 0.0, Some(w.track_id), None, 100.0, "Beat", None, None, "").unwrap();
+        st.rhythm_toggle(w.track_id, w.clip_id, "clap", 4, true, 0.0, true).unwrap();
+        let claps = |st: &AppState, clip: Id| {
+            let s = lock(&st.session).unwrap();
+            let t = s.project.track(w.track_id).unwrap();
+            let ClipSource::Notes { notes, .. } = &t.clips.iter().find(|x| x.id == clip).unwrap().source else { panic!() };
+            notes.iter().filter(|n| n.pitch == drums::CLAP).count()
+        };
+        assert_eq!([claps(&st, w.clip_id), claps(&st, b.clip_id), claps(&st, c.clip_id), claps(&st, far.clip_id)], [8, 8, 8, 0]);
+        assert_eq!(lock(&st.session).unwrap().undo_label().as_deref(), Some("Rhythm \"Drums\": Clap on 5 – and in the 23 following bars"));
+        // one undo step takes it back everywhere
+        st.undo().unwrap();
+        assert_eq!([claps(&st, w.clip_id), claps(&st, b.clip_id), claps(&st, c.clip_id)], [0, 0, 0]);
+        // a variation in the second copy stops it there
+        st.rhythm_toggle(c.track_id, c.clip_id, "clap", 4, true, 0.0, false).unwrap();
+        st.rhythm_toggle(w.track_id, w.clip_id, "clap", 4, true, 0.0, true).unwrap();
+        assert_eq!([claps(&st, w.clip_id), claps(&st, b.clip_id), claps(&st, c.clip_id)], [8, 8, 1]);
+        // the grid reads all eight bars of a clip
+        assert_eq!(st.rhythm_read(w.track_id, w.clip_id).unwrap().grid.steps, 128);
     }
 
     #[test]

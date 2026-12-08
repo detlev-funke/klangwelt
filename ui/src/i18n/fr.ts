@@ -1975,7 +1975,7 @@ const dict: Dict = {
   "Dubstep": "Dubstep",
   "Halftime like trap, but harder: snare on beat 3, sparse kicks, lots of room for the bass. Around 140 BPM.": "Halftime comme la trap, mais plus dur : snare sur le temps 3, kicks rares, beaucoup de place pour la basse. Environ 140 BPM.",
   "Kick on 1, snare on the 3 – in between there's room for the bass.": "Kick sur 1, snare sur le 3 – entre les deux, de la place pour la basse.",
-  "Length of {steps} steps – allowed: 16, 32, 48 or 64": "Longueur {steps} pas – valeurs autorisées : 16, 32, 48 ou 64",
+  "Length of {steps} steps – allowed: whole bars of 16 steps, at most {max}": "Longueur {steps} pas – autorisé : des mesures entières de 16 pas, au plus {max}",
   "Unknown drum \"{key}\" (allowed: {list})": "Percussion inconnue « {key} » (autorisées : {list})",
   "No genre \"{genre}\" (available: {list})": "Pas de genre « {genre} » (disponibles : {list})",
   "No pattern \"{name}\". Available: {list}": "Pas de motif « {name} ». Disponibles : {list}",
@@ -3352,6 +3352,10 @@ const dict: Dict = {
   "Drum patterns of typical genres and a step grid: one row per drum, 16 sixteenths per bar. Without a selected drum clip, the first pattern or step starts one in the drum track chosen on the right (or in a new track with the genre's sound); with a clip selected, every click edits that clip.": "Des motifs de batterie de genres typiques et une grille de pas : une ligne par percussion, 16 doubles croches par mesure. Sans clip de batterie sélectionné, le premier motif ou le premier pas en commence un dans la piste de batterie choisie à droite (ou dans une nouvelle piste avec le son du genre) ; avec un clip sélectionné, chaque clic modifie ce clip.",
   "Puts the pattern in: as the new content of the selected drum clip, otherwise as a new clip in the target track.": "Insère le motif : comme nouveau contenu du clip de batterie sélectionné, sinon comme nouveau clip dans la piste cible.",
   "Without a selected drum clip, the first pattern or step starts a clip here: after the last clip of a drum track, or in a new track with the genre's sound.": "Sans clip de batterie sélectionné, le premier motif ou le premier pas commence un clip ici : après le dernier clip d'une piste de batterie, ou dans une nouvelle piste avec le son du genre.",
+  // Rhythm window: beats longer than eight bars
+  "Previous bar": "Mesure précédente",
+  "Next bar": "Mesure suivante",
+  "Bar {bar} of {n}": "Mesure {bar} sur {n}",
 };
 
 export default dict;

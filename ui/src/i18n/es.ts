@@ -1975,7 +1975,7 @@ const dict: Dict = {
   "Dubstep": "Dubstep",
   "Halftime like trap, but harder: snare on beat 3, sparse kicks, lots of room for the bass. Around 140 BPM.": "Halftime como el trap, pero más duro: caja en el tiempo 3, pocos bombos, mucho espacio para el bajo. Unos 140 BPM.",
   "Kick on 1, snare on the 3 – in between there's room for the bass.": "Bombo en 1, caja en el 3: entre medias queda espacio para el bajo.",
-  "Length of {steps} steps – allowed: 16, 32, 48 or 64": "Longitud de {steps} pasos: se permiten 16, 32, 48 o 64",
+  "Length of {steps} steps – allowed: whole bars of 16 steps, at most {max}": "Longitud de {steps} pasos: se permiten compases enteros de 16 pasos, como máximo {max}",
   "Unknown drum \"{key}\" (allowed: {list})": "Tambor desconocido «{key}» (permitidos: {list})",
   "No genre \"{genre}\" (available: {list})": "No existe el género «{genre}» (disponibles: {list})",
   "No pattern \"{name}\". Available: {list}": "No existe el patrón «{name}». Disponibles: {list}",
@@ -3352,6 +3352,10 @@ const dict: Dict = {
   "Drum patterns of typical genres and a step grid: one row per drum, 16 sixteenths per bar. Without a selected drum clip, the first pattern or step starts one in the drum track chosen on the right (or in a new track with the genre's sound); with a clip selected, every click edits that clip.": "Patrones de batería de géneros típicos y una cuadrícula de pasos: una fila por tambor, 16 semicorcheas por compás. Sin un clip de batería seleccionado, el primer patrón o el primer paso empieza uno en la pista de batería elegida a la derecha (o en una pista nueva con el sonido del género); con un clip seleccionado, cada clic edita ese clip.",
   "Puts the pattern in: as the new content of the selected drum clip, otherwise as a new clip in the target track.": "Pone el patrón: como nuevo contenido del clip de batería seleccionado o, si no, como clip nuevo en la pista de destino.",
   "Without a selected drum clip, the first pattern or step starts a clip here: after the last clip of a drum track, or in a new track with the genre's sound.": "Sin un clip de batería seleccionado, el primer patrón o el primer paso empieza un clip aquí: tras el último clip de una pista de batería, o en una pista nueva con el sonido del género.",
+  // Rhythm window: beats longer than eight bars
+  "Previous bar": "Compás anterior",
+  "Next bar": "Compás siguiente",
+  "Bar {bar} of {n}": "Compás {bar} de {n}",
 };
 
 export default dict;

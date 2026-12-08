@@ -4,10 +4,10 @@
 // A setting of this device (like the spacing), not of the project. The rhythm grid passes it
 // to the core (rhythm_toggle `following`), edits in the timeline carry it over here.
 
-import { carryToFollowingBars } from "./editmath.js";
+import { carryAcrossClips, clipsAfter } from "./editmath.js";
 import { signal } from "./signals.js";
 import { project } from "./store.js";
-import type { Note } from "./types.js";
+import type { Command, Note } from "./types.js";
 
 const KEY = "klangwelt.inkrementell";
 
@@ -31,11 +31,22 @@ export function setIncremental(on: boolean): void {
   }
 }
 
-/** The new notes of a clip – on a drum track with incremental beats on, the edit carried into the following bars. */
-export function carried(trackId: number, clipLength: number, orig: readonly Note[], next: Note[]): Note[] {
-  if (!incremental.peek()) return next;
+/**
+ * The new notes of a clip – on a drum track with incremental beats on, the edit carried into
+ * the following bars: of the clip itself and of the drum clips that follow it without a gap
+ * (copies pasted after it). `more` sets the notes of those clips – into the same undo step.
+ */
+export function carried(trackId: number, clipId: number, orig: readonly Note[], next: Note[]): { notes: Note[]; more: Command[] } {
+  const plain = { notes: next, more: [] as Command[] };
+  if (!incremental.peek()) return plain;
   const p = project();
   const track = p?.tracks.find((x) => x.id === trackId);
-  if (!p || track?.instrument?.kind !== "drums") return next;
-  return carryToFollowingBars(orig, next, clipLength, Math.max(1, p.beatsPerBar));
+  const clip = track?.clips.find((c) => c.id === clipId);
+  if (!p || !track || track.instrument?.kind !== "drums" || !clip || clip.source.type !== "notes") return plain;
+  const bar = Math.max(1, p.beatsPerBar);
+  const after = clipsAfter(track.clips, clip, bar).flatMap(({ clip: c, offset }) =>
+    c.source.type === "notes" ? [{ id: c.id, offset, length: c.source.lengthBeats, notes: c.source.notes }] : [],
+  );
+  const r = carryAcrossClips(orig, next, clip.source.lengthBeats, after, bar);
+  return { notes: r.notes, more: r.more.map((m) => ({ type: "setClipNotes" as const, trackId, clipId: m.id, notes: m.notes })) };
 }

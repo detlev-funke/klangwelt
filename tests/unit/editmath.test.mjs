@@ -1,7 +1,7 @@
 // Pure calculation helpers of the timeline (ui/src/editmath.ts) – directly from the build (ui/dist).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { clipSpan, fmtShift, hScroll, rangeGrid, rangeWithStart, rangeWithStop, snapTo } from "../../ui/dist/editmath.js";
+import { carryAcrossClips, carryToFollowingBars, clipSpan, clipsAfter, fmtShift, hScroll, rangeGrid, rangeWithStart, rangeWithStop, snapTo } from "../../ui/dist/editmath.js";
 import { setLanguage } from "../../ui/dist/i18n.js";
 import { loadDict } from "../../ui/scripts/i18n-keys.mjs";
 
@@ -117,4 +117,39 @@ test("play range from the ruler: Start here and Stop here keep the other edge wh
   assert.deepEqual(rangeWithStop([4, 12], 10, 4), [4, 10]);
   assert.deepEqual(rangeWithStop([4, 12], 2, 4), [0, 2]);
   assert.deepEqual(rangeWithStop(null, 0, 3), [0, 3]);
+});
+
+test("incremental beats: an edit goes on through the bars of the clip and the copies pasted right after it", () => {
+  const kick = (b) => ({ pitch: 36, startBeats: b, lengthBeats: 0.25, velocity: 100 });
+  const clap = (b) => ({ pitch: 39, startBeats: b, lengthBeats: 0.25, velocity: 100 });
+  const bar = (n) => Array.from({ length: n }, (_, i) => kick(i * 4));
+  // within one clip of four bars: a clap on 2 in bar 1 goes into bars 2–4
+  const one = bar(4);
+  assert.deepEqual(carryToFollowingBars(one, [...one, clap(1)], 16, 4).filter((n) => n.pitch === 39).map((n) => n.startBeats), [1, 5, 9, 13]);
+  // the clips right after it, a whole number of bars on; one after a gap is not reached
+  const src = (n) => ({ type: "notes", lengthBeats: n * 4, notes: bar(n) });
+  const clips = [
+    { id: 1, startBeats: 0, source: src(4) },
+    { id: 3, startBeats: 32, source: src(4) },
+    { id: 2, startBeats: 16, source: src(4) },
+    { id: 4, startBeats: 52, source: src(2) },
+  ];
+  const after = clipsAfter(clips, clips[0], 4);
+  assert.deepEqual(after.map((a) => [a.clip.id, a.offset]), [[2, 16], [3, 32]]);
+  const parts = after.map((a) => ({ id: a.clip.id, offset: a.offset, length: a.clip.source.lengthBeats, notes: a.clip.source.notes }));
+  const r = carryAcrossClips(one, [...one, clap(1)], 16, parts, 4);
+  assert.deepEqual(r.notes.filter((n) => n.pitch === 39).map((n) => n.startBeats), [1, 5, 9, 13]);
+  assert.deepEqual(r.more.map((m) => [m.id, m.notes.filter((n) => n.pitch === 39).map((n) => n.startBeats)]), [[2, [1, 5, 9, 13]], [3, [1, 5, 9, 13]]]);
+  // a variation in bar 2 of the second copy (a clap of its own) stops it there; removing works the same way
+  parts[1] = { ...parts[1], notes: [...parts[1].notes, clap(5)] };
+  const v = carryAcrossClips(one, [...one, clap(1)], 16, parts, 4);
+  assert.deepEqual(v.more.map((m) => [m.id, m.notes.filter((n) => n.pitch === 39).map((n) => n.startBeats)]), [[2, [1, 5, 9, 13]], [3, [1, 5]]]);
+  const gone = carryAcrossClips(bar(4), bar(4).filter((n) => n.startBeats !== 4), 16, parts, 4);
+  assert.deepEqual(gone.notes.map((n) => n.startBeats), [0]);
+  assert.deepEqual(gone.more.map((m) => [m.id, m.notes.map((n) => n.startBeats)]), [[2, []], [3, [5]]]);
+  // nothing carried anywhere: the notes as they came, no other clip touched
+  const same = [...one];
+  const n = carryAcrossClips(one, same, 16, parts, 4);
+  assert.equal(n.more.length, 0);
+  assert.deepEqual(n.notes, same);
 });

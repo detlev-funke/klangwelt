@@ -1975,7 +1975,7 @@ const dict: Dict = {
   "Dubstep": "Dubstep",
   "Halftime like trap, but harder: snare on beat 3, sparse kicks, lots of room for the bass. Around 140 BPM.": "Halftime zoals trap, maar harder: snare op tel 3, spaarzame kicks, veel ruimte voor de bas. Rond 140 BPM.",
   "Kick on 1, snare on the 3 – in between there's room for the bass.": "Kick op 1, snare op de 3 – daartussen is ruimte voor de bas.",
-  "Length of {steps} steps – allowed: 16, 32, 48 or 64": "Lengte {steps} stappen – toegestaan zijn 16, 32, 48 of 64",
+  "Length of {steps} steps – allowed: whole bars of 16 steps, at most {max}": "Lengte {steps} stappen – toegestaan zijn hele maten van 16 stappen, hoogstens {max}",
   "Unknown drum \"{key}\" (allowed: {list})": "Onbekende trom “{key}” (toegestaan: {list})",
   "No genre \"{genre}\" (available: {list})": "Geen genre “{genre}” (beschikbaar: {list})",
   "No pattern \"{name}\". Available: {list}": "Geen patroon “{name}”. Beschikbaar: {list}",
@@ -3352,6 +3352,10 @@ const dict: Dict = {
   "Drum patterns of typical genres and a step grid: one row per drum, 16 sixteenths per bar. Without a selected drum clip, the first pattern or step starts one in the drum track chosen on the right (or in a new track with the genre's sound); with a clip selected, every click edits that clip.": "Drumpatronen van typische genres en een stappenraster: één rij per drum, 16 zestienden per maat. Zonder geselecteerde drumclip begint het eerste patroon of de eerste stap er een in het rechts gekozen drumspoor (of in een nieuw spoor met de klank van het genre); met een geselecteerde clip bewerkt elke klik die clip.",
   "Puts the pattern in: as the new content of the selected drum clip, otherwise as a new clip in the target track.": "Zet het patroon erin: als nieuwe inhoud van de geselecteerde drumclip, anders als nieuwe clip in het doelspoor.",
   "Without a selected drum clip, the first pattern or step starts a clip here: after the last clip of a drum track, or in a new track with the genre's sound.": "Zonder geselecteerde drumclip begint het eerste patroon of de eerste stap hier een clip: na de laatste clip van een drumspoor, of in een nieuw spoor met de klank van het genre.",
+  // Rhythm window: beats longer than eight bars
+  "Previous bar": "Vorige maat",
+  "Next bar": "Volgende maat",
+  "Bar {bar} of {n}": "Maat {bar} van {n}",
 };
 
 export default dict;

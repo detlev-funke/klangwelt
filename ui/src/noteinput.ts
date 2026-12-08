@@ -82,7 +82,7 @@ export async function addNoteAt(trackId: number, beat: number, pitch: number, le
     selection.value = { trackId, clipId: clip.id };
     return true;
   }
-  const notes = carried(trackId, clip.source.lengthBeats, clip.source.notes, [...clip.source.notes, note]);
+  const { notes, more } = carried(trackId, clip.id, clip.source.notes, [...clip.source.notes, note]);
   const span = clipSpan(notes, clip.source.lengthBeats, p.beatsPerBar, clip.startBeats);
   const shift = -span.lo;
   const moved = shift ? notes.map((n) => ({ ...n, startBeats: n.startBeats + shift })) : notes;
@@ -90,6 +90,7 @@ export async function addNoteAt(trackId: number, beat: number, pitch: number, le
   const commands: Command[] = [];
   if (shift) commands.push({ type: "setClip", trackId, clipId: clip.id, patch: { startBeats: clip.startBeats - shift } });
   commands.push({ type: "setClipNotes", trackId, clipId: clip.id, notes: moved, ...(grown ? { lengthBeats: grown } : {}) });
+  commands.push(...more);
   const keys = [...shiftedKeys(clip, keep, shift), noteKey({ ...note, startBeats: note.startBeats + shift })];
   const ok = await run({ type: "batch", label, commands });
   if (ok) {

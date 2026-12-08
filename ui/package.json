@@ -1,7 +1,7 @@
 {
   "name": "klangwelt-ui",
   "private": true,
-  "version": "2026.11.28+2257",
+  "version": "2026.12.8+1246",
   "type": "module",
   "description": "Klangwelt user interface: TypeScript without runtime dependencies",
   "scripts": {

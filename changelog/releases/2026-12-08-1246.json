@@ -1,0 +1,167 @@
+{
+  "version": "2026.12.8+1246",
+  "date": "2026-12-08T12:46+01:00",
+  "entries": [
+    {
+      "id": "copy-paste-repeat",
+      "type": "added",
+      "title": {
+        "en": "Copy and paste in the timeline – also several times at once",
+        "de": "Kopieren und Einfügen in der Zeitleiste – auch mehrmals auf einmal",
+        "fr": "Copier et coller dans la timeline – aussi plusieurs fois d’un coup",
+        "it": "Copia e incolla nella timeline – anche più volte in una volta",
+        "es": "Copiar y pegar en la línea de tiempo – también varias veces de una vez",
+        "nl": "Kopiëren en plakken in de tijdlijn – ook meerdere keren tegelijk",
+        "pl": "Kopiowanie i wklejanie na osi czasu – także kilka razy naraz"
+      },
+      "text": {
+        "en": "Ctrl+C copies the selected notes, a marked time range or a clip – a techno bar, a few chords from the chord track. Ctrl+V puts the copy right after it, and again after that with every further press, so a bar becomes a beat in a few keystrokes; with a spot clicked in a track it lands there. Ctrl+Shift+V asks how many times and puts them one after the other in a single undo step. Drums snap to whole bars, chords keep together as chords. Also in the right-click menu of notes, clips and the ruler.",
+        "de": "Strg+C kopiert die ausgewählten Noten, einen markierten Zeitbereich oder einen Clip – einen Techno-Takt, ein paar Akkorde aus der Akkordspur. Strg+V setzt die Kopie direkt dahinter, und mit jedem weiteren Druck wieder dahinter – so wird aus einem Takt mit ein paar Tasten ein Beat; ist in einer Spur eine Stelle angeklickt, landet sie dort. Strg+Umschalt+V fragt, wie oft, und setzt sie nacheinander in einem einzigen Rückgängig-Schritt. Schlagzeug rastet auf ganze Takte, Akkorde bleiben als Akkorde zusammen. Auch im Rechtsklick-Menü von Noten, Clips und dem Lineal.",
+        "fr": "Ctrl+C copie les notes sélectionnées, une plage de temps marquée ou un clip – une mesure techno, quelques accords de la piste d’accords. Ctrl+V place la copie juste après, puis encore après à chaque nouvelle pression : une mesure devient un beat en quelques touches ; si un endroit d’une piste est cliqué, elle y atterrit. Ctrl+Maj+V demande combien de fois et les place l’une après l’autre en une seule étape d’annulation. La batterie s’aligne sur des mesures entières, les accords restent groupés. Aussi dans le menu du clic droit des notes, des clips et de la règle.",
+        "it": "Ctrl+C copia le note selezionate, un intervallo di tempo marcato o una clip – una battuta techno, qualche accordo dalla traccia degli accordi. Ctrl+V mette la copia subito dopo, e a ogni pressione successiva ancora dopo: una battuta diventa un beat in pochi tasti; se in una traccia è cliccato un punto, finisce lì. Ctrl+Maiusc+V chiede quante volte e le mette una dopo l’altra in un solo passo di annullamento. La batteria si aggancia a battute intere, gli accordi restano uniti. Anche nel menu del clic destro di note, clip e righello.",
+        "es": "Ctrl+C copia las notas seleccionadas, un rango de tiempo marcado o un clip – un compás de techno, unos acordes de la pista de acordes. Ctrl+V pone la copia justo detrás, y con cada pulsación más otra vez detrás: un compás se convierte en un beat con unas pocas teclas; si hay un punto pulsado en una pista, va ahí. Ctrl+Mayús+V pregunta cuántas veces y las pone una tras otra en un solo paso de deshacer. La batería se ajusta a compases enteros, los acordes se mantienen juntos. También en el menú del clic derecho de notas, clips y la regla.",
+        "nl": "Ctrl+C kopieert de geselecteerde noten, een gemarkeerd tijdbereik of een clip – een technomaat, een paar akkoorden uit het akkoordspoor. Ctrl+V zet de kopie er direct achter, en bij elke volgende druk weer erachter: zo wordt een maat met een paar toetsen een beat; is in een spoor een plek aangeklikt, dan komt ze daar. Ctrl+Shift+V vraagt hoe vaak en zet ze na elkaar in één stap voor ongedaan maken. Drums klikken op hele maten, akkoorden blijven als akkoord bij elkaar. Ook in het rechtsklikmenu van noten, clips en de liniaal.",
+        "pl": "Ctrl+C kopiuje zaznaczone nuty, zaznaczony zakres czasu albo klip – takt techno, kilka akordów ze ścieżki akordów. Ctrl+V wstawia kopię zaraz za nim, a każde kolejne naciśnięcie znów za nią – tak z jednego taktu kilkoma klawiszami powstaje beat; jeśli na ścieżce kliknięto miejsce, trafia tam. Ctrl+Shift+V pyta, ile razy, i wstawia je jedna po drugiej w jednym kroku cofania. Perkusja przyciąga do całych taktów, akordy trzymają się razem. Także w menu prawego przycisku nut, klipów i linijki."
+      },
+      "dev": "ui/src/clipboard.ts (keyboard, menus, repeat dialog) over the pure ui/src/pasteplan.ts (copySpan/copyUnit/planPaste: a paste stamps into the clip there or one ending there, else a new clip; chord ids renumbered); tests/unit/pasteplan.test.mjs."
+    },
+    {
+      "id": "incremental-beats",
+      "type": "added",
+      "title": {
+        "en": "Incremental beats: each bar is the one before plus its differences",
+        "de": "Inkrementelle Beats: jeder Takt ist der vorige plus seine Unterschiede",
+        "fr": "Beats incrémentaux : chaque mesure est la précédente plus ses différences",
+        "it": "Beat incrementali: ogni battuta è la precedente più le sue differenze",
+        "es": "Beats incrementales: cada compás es el anterior más sus diferencias",
+        "nl": "Incrementele beats: elke maat is de vorige plus haar verschillen",
+        "pl": "Beaty przyrostowe: każdy takt to poprzedni plus jego różnice"
+      },
+      "text": {
+        "en": "with “Incremental” switched on (in the Rhythm window, or in the right-click menu of drum notes), a hit you add or delete in one bar of a drum clip also goes into the following bars that were the same there – up to the first bar with a variation of its own. So a beat over many bars changes in one click, and you only add or take away what differs from the bars before; the grid marks those differences. A setting of this device, not of the project.",
+        "de": "Ist „Inkrementell“ eingeschaltet (im Fenster „Rhythmus“ oder im Rechtsklick-Menü von Schlagzeugnoten), geht ein Schlag, den du in einem Takt eines Schlagzeug-Clips setzt oder löschst, auch in die folgenden Takte, die an der Stelle gleich waren – bis zum ersten Takt mit einer eigenen Variation. So ändert sich ein Beat über viele Takte mit einem Klick, und du fügst nur hinzu oder nimmst weg, was sich von den Takten davor unterscheidet; das Raster markiert diese Unterschiede. Eine Einstellung dieses Geräts, nicht des Projekts.",
+        "fr": "avec « Incrémental » activé (dans la fenêtre Rythme ou dans le menu du clic droit des notes de batterie), un coup ajouté ou supprimé dans une mesure d’un clip de batterie va aussi dans les mesures suivantes qui étaient identiques à cet endroit – jusqu’à la première mesure avec une variation à elle. Un beat sur de nombreuses mesures change ainsi en un clic, et on n’ajoute ou ne retire que ce qui diffère des mesures précédentes ; la grille marque ces différences. Un réglage de cet appareil, pas du projet.",
+        "it": "con «Incrementale» attivo (nella finestra Ritmo o nel menu del clic destro delle note di batteria), un colpo aggiunto o tolto in una battuta di una clip di batteria va anche nelle battute successive che in quel punto erano uguali – fino alla prima battuta con una variazione sua. Così un beat su molte battute cambia con un clic, e aggiungi o togli solo ciò che differisce dalle battute precedenti; la griglia segna queste differenze. Un’impostazione di questo dispositivo, non del progetto.",
+        "es": "con «Incremental» activado (en la ventana Ritmo o en el menú del clic derecho de las notas de batería), un golpe que añades o borras en un compás de un clip de batería va también a los compases siguientes que eran iguales en ese punto – hasta el primer compás con una variación propia. Así un beat de muchos compases cambia con un clic, y solo añades o quitas lo que difiere de los compases anteriores; la cuadrícula marca esas diferencias. Un ajuste de este dispositivo, no del proyecto.",
+        "nl": "met „Incrementeel” aan (in het venster Ritme of in het rechtsklikmenu van drumnoten) gaat een slag die je in een maat van een drumclip toevoegt of verwijdert ook naar de volgende maten die daar gelijk waren – tot de eerste maat met een eigen variatie. Zo verandert een beat over veel maten met één klik, en voeg je alleen toe of haal je weg wat verschilt van de maten ervoor; het raster markeert die verschillen. Een instelling van dit apparaat, niet van het project.",
+        "pl": "z włączoną opcją „Przyrostowo” (w oknie Rytm albo w menu prawego przycisku nut perkusji) uderzenie dodane lub usunięte w jednym takcie klipu perkusji trafia też do kolejnych taktów, które w tym miejscu były takie same – aż do pierwszego taktu z własną wariacją. Tak beat na wielu taktach zmienia się jednym kliknięciem, a dodajesz lub usuwasz tylko to, co różni się od poprzednich taktów; siatka zaznacza te różnice. Ustawienie tego urządzenia, nie projektu."
+      },
+      "dev": "ui/src/incremental.ts (localStorage switch) and editmath.carryToFollowingBars for timeline/note edits; the grid passes rhythm_toggle `following`, which the core carries over the following bars (rhythm.rs)."
+    },
+    {
+      "id": "play-range-flags",
+      "type": "added",
+      "title": {
+        "en": "Play range: start and stop in the ruler",
+        "de": "Abspielbereich: Start und Stopp im Zeitlineal",
+        "fr": "Plage de lecture : début et arrêt dans la règle",
+        "it": "Intervallo di riproduzione: inizio e fine nel righello",
+        "es": "Rango de reproducción: inicio y parada en la regla",
+        "nl": "Afspeelbereik: start en stop in de liniaal",
+        "pl": "Zakres odtwarzania: start i stop na linijce"
+      },
+      "text": {
+        "en": "so playback no longer has to start at the very beginning: right-click in the ruler at the top of the timeline and choose “Start here” or “Stop here”. Two flags mark the range and can be dragged; playback starts at the first, stops at the second and goes back to the start – with Loop on it repeats the range. Stop (Home) also goes back to the start of the range, and “Clear play range” lets the whole piece play again.",
+        "de": "damit es nicht immer ganz von vorne losgeht: Rechtsklick ins Lineal oben in der Zeitleiste und „Start hier“ oder „Stopp hier“ wählen. Zwei Fähnchen markieren den Bereich und lassen sich ziehen; die Wiedergabe beginnt am ersten, hält am zweiten und springt zurück an den Start – mit „Wiederholen“ läuft der Bereich in Schleife. Auch Stopp (Pos1) führt an den Anfang des Bereichs, und „Abspielbereich aufheben“ spielt wieder das ganze Stück.",
+        "fr": "pour que la lecture ne reparte plus toujours du tout début : clic droit dans la règle en haut de la timeline, puis « Début ici » ou « Arrêt ici ». Deux drapeaux marquent la plage et se déplacent à la souris ; la lecture commence au premier, s’arrête au second et revient au début – avec la boucle, la plage se répète. Stop (Origine) revient aussi au début de la plage, et « Supprimer la plage de lecture » fait de nouveau jouer tout le morceau.",
+        "it": "così la riproduzione non riparte sempre dall’inizio: clic destro nel righello in cima alla timeline e scegli «Inizio qui» o «Stop qui». Due bandierine segnano l’intervallo e si possono trascinare; la riproduzione parte dalla prima, si ferma alla seconda e torna all’inizio – con il loop l’intervallo si ripete. Anche Stop (Home) torna all’inizio dell’intervallo, e «Rimuovi l'intervallo di riproduzione» fa di nuovo suonare tutto il brano.",
+        "es": "para que la reproducción no empiece siempre desde el principio: clic derecho en la regla de arriba de la línea de tiempo y elige «Inicio aquí» o «Parada aquí». Dos banderas marcan el rango y se pueden arrastrar; la reproducción empieza en la primera, se detiene en la segunda y vuelve al inicio – con el bucle activado, el rango se repite. Stop (Inicio) también vuelve al principio del rango, y «Quitar el rango de reproducción» hace sonar de nuevo toda la pieza.",
+        "nl": "zodat het afspelen niet steeds helemaal vooraan begint: klik met rechts in de liniaal boven in de tijdlijn en kies „Start hier” of „Stop hier”. Twee vlaggetjes markeren het bereik en zijn te verslepen; het afspelen begint bij het eerste, stopt bij het tweede en gaat terug naar de start – met Herhalen aan loopt het bereik in een lus. Ook Stop (Home) gaat terug naar het begin van het bereik, en „Afspeelbereik opheffen” speelt weer het hele stuk.",
+        "pl": "żeby odtwarzanie nie zaczynało się zawsze od samego początku: kliknij prawym przyciskiem na linijce u góry osi czasu i wybierz „Start tutaj” lub „Stop tutaj”. Dwie chorągiewki zaznaczają zakres i można je przeciągać; odtwarzanie zaczyna się przy pierwszej, zatrzymuje przy drugiej i wraca na start – z włączonym powtarzaniem zakres gra w pętli. Stop (Home) też wraca na początek zakresu, a „Usuń zakres odtwarzania” znów odtwarza cały utwór."
+      },
+      "dev": "Ruler context menu (#rulerMenu: rangeWithStart/rangeWithStop in editmath.ts) sets the existing loop range via set_loop_range; flags drawn left of the range edges and hit-tested by the edge drag."
+    },
+    {
+      "id": "harmony-window-strip",
+      "type": "changed",
+      "title": {
+        "en": "Harmony window: chords for a melody in their own sound, a strip to drag",
+        "de": "Harmonie-Fenster: Akkorde zur Melodie in eigenem Klang, ein Streifen zum Ziehen",
+        "fr": "Fenêtre Harmonie : accords pour la mélodie avec leur son, une bande à glisser",
+        "it": "Finestra Armonia: accordi per la melodia col loro suono, una striscia mobile",
+        "es": "Ventana Armonía: acordes para la melodía con su sonido, una franja que arrastrar",
+        "nl": "Venster Harmonie: akkoorden bij de melodie in eigen klank, strook om te slepen",
+        "pl": "Okno Harmonia: akordy do melodii we własnym brzmieniu, pasek do przeciągania"
+      },
+      "text": {
+        "en": "at the top, “Generate harmony” writes chords that carry the melody into the chord track, in a sound you pick – pad, strings, choir, ocean, mist, organ or plucked – as one undo step. Below it, the progression is the chord clip itself, shown as a strip in which every chord is as wide as it is long: drag a chord to move it in the order, drag its right edge to make it longer or shorter (Shift: sixteenths), Delete removes it and the ones after it close up; buttons set the length from one beat to two bars. Everything shows up in the timeline at once – there is no separate progression any more. Circle of fifths, paths and cadences are folded away at the bottom.",
+        "de": "Oben schreibt „Harmonie erzeugen“ Akkorde, die die Melodie tragen, in die Akkordspur – in einem Klang deiner Wahl: Pad, Streicher, Chor, Ozean, Nebel, Orgel oder gezupft –, als ein Rückgängig-Schritt. Darunter ist die Folge der Akkord-Clip selbst, als Streifen, in dem jeder Akkord so breit ist, wie er lang ist: einen Akkord ziehen verschiebt ihn in der Reihenfolge, seine rechte Kante ziehen macht ihn länger oder kürzer (Umschalt: Sechzehntel), Entf entfernt ihn und die folgenden rücken auf; Knöpfe setzen die Länge von einem Schlag bis zwei Takte. Alles erscheint sofort in der Zeitleiste – eine getrennte Folge gibt es nicht mehr. Quintenzirkel, Wege und Kadenzen sind unten eingeklappt.",
+        "fr": "en haut, « Générer l’harmonie » écrit dans la piste d’accords des accords qui portent la mélodie, dans un son au choix – pad, cordes, chœur, océan, brume, orgue ou pincé – en une seule étape d’annulation. En dessous, la progression est le clip d’accords lui-même, affiché en bande où chaque accord est aussi large qu’il est long : faire glisser un accord le déplace dans l’ordre, tirer son bord droit l’allonge ou le raccourcit (Maj : doubles croches), Suppr l’enlève et les suivants se resserrent ; des boutons règlent la durée d’un temps à deux mesures. Tout apparaît aussitôt dans la timeline – il n’y a plus de progression séparée. Cycle des quintes, chemins et cadences sont repliés en bas.",
+        "it": "in alto, «Genera armonia» scrive nella traccia degli accordi accordi che sostengono la melodia, con un suono a scelta – pad, archi, coro, oceano, nebbia, organo o pizzicato – in un solo passo di annullamento. Sotto, la progressione è la clip di accordi stessa, mostrata come una striscia in cui ogni accordo è largo quanto è lungo: trascinare un accordo lo sposta nell’ordine, trascinarne il bordo destro lo allunga o accorcia (Maiusc: sedicesimi), Canc lo toglie e i successivi si avvicinano; dei pulsanti impostano la durata da un movimento a due battute. Tutto compare subito nella timeline – non c’è più una progressione separata. Circolo delle quinte, percorsi e cadenze sono ripiegati in fondo.",
+        "es": "arriba, «Generar armonía» escribe en la pista de acordes acordes que sostienen la melodía, con un sonido a elegir – pad, cuerdas, coro, océano, niebla, órgano o punteado – en un solo paso de deshacer. Debajo, la progresión es el propio clip de acordes, como una franja en la que cada acorde es tan ancho como largo: arrastrar un acorde lo mueve en el orden, arrastrar su borde derecho lo alarga o acorta (Mayús: semicorcheas), Supr lo quita y los siguientes se juntan; unos botones fijan la duración de un pulso a dos compases. Todo aparece al instante en la línea de tiempo – ya no hay una progresión aparte. Círculo de quintas, caminos y cadencias están plegados abajo.",
+        "nl": "bovenaan schrijft „Harmonie maken” akkoorden die de melodie dragen in het akkoordspoor, in een klank naar keuze – pad, strijkers, koor, oceaan, nevel, orgel of getokkeld – als één stap voor ongedaan maken. Daaronder is de reeks de akkoordclip zelf, als strook waarin elk akkoord zo breed is als het lang is: een akkoord slepen verplaatst het in de volgorde, de rechterrand slepen maakt het langer of korter (Shift: zestienden), Delete verwijdert het en de volgende sluiten aan; knoppen zetten de lengte van één tel tot twee maten. Alles verschijnt meteen in de tijdlijn – een aparte reeks is er niet meer. Kwintencirkel, wegen en cadensen zijn onderaan ingeklapt.",
+        "pl": "u góry „Generuj harmonię” zapisuje na ścieżce akordów akordy niosące melodię, w wybranym brzmieniu – pad, smyczki, chór, ocean, mgła, organy lub szarpane – jako jeden krok cofania. Pod spodem progresja to sam klip akordów, pokazany jako pasek, w którym każdy akord jest tak szeroki, jak długi: przeciągnięcie akordu zmienia jego miejsce w kolejności, przeciągnięcie prawej krawędzi go wydłuża lub skraca (Shift: szesnastki), Delete go usuwa, a następne się dosuwają; przyciski ustawiają długość od jednej miary do dwóch taktów. Wszystko od razu pojawia się na osi czasu – nie ma już osobnej progresji. Koło kwintowe, drogi i kadencje są zwinięte na dole."
+      },
+      "dev": "harmony_place gains `sound` (HARMONY_SOUNDS in harmony.rs: kind + Charakter + Raum preset, SetTrack in the same batch); the window binds to the chord clip (selected, else at the playhead) and edits it via ui/src/chordstrip.ts (moveChord/resizeChord/removeChord, tests/unit/chordstrip.test.mjs); the insert/overwrite switch is gone (always insert)."
+    },
+    {
+      "id": "rhythm-without-draft",
+      "type": "changed",
+      "title": {
+        "en": "Rhythm window: a pattern or a step goes into the track right away",
+        "de": "Fenster „Rhythmus“: ein Muster oder ein Schritt landet sofort in der Spur",
+        "fr": "Fenêtre Rythme : un motif ou un pas va tout de suite dans la piste",
+        "it": "Finestra Ritmo: un pattern o uno step finisce subito nella traccia",
+        "es": "Ventana Ritmo: un patrón o un paso va enseguida a la pista",
+        "nl": "Venster Ritme: een patroon of een stap komt meteen in het spoor",
+        "pl": "Okno Rytm: wzorzec lub krok od razu trafia na ścieżkę"
+      },
+      "text": {
+        "en": "the draft and the “Write to track” button are gone, so the grid works the same in the window and in the timeline. Without a selected drum clip, the first pattern or step starts a clip at once – after the last clip of the drum track chosen on the right, or in a new drum track with the genre’s sound – and selects it; from then on every click edits that clip, one undo step each.",
+        "de": "Der Entwurf und der Knopf „In Spur schreiben“ sind weg – das Raster arbeitet im Fenster genauso wie in der Zeitleiste. Ohne ausgewählten Schlagzeug-Clip beginnt das erste Muster oder der erste Schritt sofort einen Clip – nach dem letzten Clip der rechts gewählten Schlagzeugspur oder in einer neuen Schlagzeugspur mit dem Klang des Genres – und wählt ihn aus; ab dann bearbeitet jeder Klick diesen Clip, jeweils ein Rückgängig-Schritt.",
+        "fr": "le brouillon et le bouton « Écrire dans la piste » ont disparu : la grille fonctionne dans la fenêtre comme dans la timeline. Sans clip de batterie sélectionné, le premier motif ou le premier pas commence aussitôt un clip – après le dernier clip de la piste de batterie choisie à droite, ou dans une nouvelle piste de batterie avec le son du genre – et le sélectionne ; ensuite chaque clic modifie ce clip, une étape d’annulation à chaque fois.",
+        "it": "la bozza e il pulsante «Scrivi nella traccia» non ci sono più: la griglia funziona nella finestra come nella timeline. Senza una clip di batteria selezionata, il primo pattern o il primo step avvia subito una clip – dopo l’ultima clip della traccia di batteria scelta a destra, o in una nuova traccia di batteria con il suono del genere – e la seleziona; da lì ogni clic modifica quella clip, un passo di annullamento ciascuno.",
+        "es": "el borrador y el botón «Escribir en pista» ya no están: la cuadrícula funciona en la ventana igual que en la línea de tiempo. Sin un clip de batería seleccionado, el primer patrón o el primer paso empieza enseguida un clip – tras el último clip de la pista de batería elegida a la derecha, o en una pista de batería nueva con el sonido del género – y lo selecciona; desde ahí cada clic edita ese clip, un paso de deshacer cada vez.",
+        "nl": "het concept en de knop „In spoor schrijven” zijn weg: het raster werkt in het venster net als in de tijdlijn. Zonder geselecteerde drumclip begint het eerste patroon of de eerste stap meteen een clip – na de laatste clip van het rechts gekozen drumspoor, of in een nieuw drumspoor met de klank van het genre – en selecteert hem; daarna bewerkt elke klik die clip, telkens één stap voor ongedaan maken.",
+        "pl": "szkic i przycisk „Zapisz na ścieżce” zniknęły – siatka działa w oknie tak samo jak na osi czasu. Bez zaznaczonego klipu perkusji pierwszy wzorzec lub pierwszy krok od razu zaczyna klip – po ostatnim klipie ścieżki perkusji wybranej po prawej albo na nowej ścieżce perkusji z brzmieniem gatunku – i go zaznacza; od tej chwili każde kliknięcie edytuje ten klip, za każdym razem jeden krok cofania."
+      },
+      "dev": "rhythm.ts writeNew() replaces the draft (rhythm_write without clip id, then selection); the badge reads “New”, .rh-write is gone, .rh-target only shows without a bound clip."
+    },
+    {
+      "id": "undone-is-saved",
+      "type": "fixed",
+      "title": {
+        "en": "No save prompt after taking everything back",
+        "de": "Keine Speichern-Frage, wenn alles zurückgenommen ist",
+        "fr": "Plus de demande d’enregistrement quand tout est annulé",
+        "it": "Nessuna richiesta di salvataggio se tutto è stato annullato",
+        "es": "Sin pregunta de guardar cuando todo se ha deshecho",
+        "nl": "Geen vraag om op te slaan als alles is teruggedraaid",
+        "pl": "Bez pytania o zapis, gdy wszystko cofnięto"
+      },
+      "text": {
+        "en": "after undoing every change back to the saved state – also when the intro tour takes its demo back – the project counted as unsaved, and closing asked whether to save. Now it is unchanged again; checkpoints, variants and an undo past the saved state still count as unsaved.",
+        "de": "Wurde jede Änderung bis zum gespeicherten Stand rückgängig gemacht – auch wenn die Einführung ihre Demo zurücknimmt –, galt das Projekt als ungespeichert, und beim Schließen kam die Frage nach dem Speichern. Jetzt ist es wieder unverändert; Checkpoints, Varianten und ein Rückgängig über den gespeicherten Stand hinaus zählen weiter als ungespeichert.",
+        "fr": "après avoir annulé chaque modification jusqu’à l’état enregistré – aussi quand la visite guidée retire sa démo –, le projet comptait comme non enregistré et la fermeture demandait s’il fallait enregistrer. Désormais il est de nouveau inchangé ; les points de contrôle, les variantes et une annulation au-delà de l’état enregistré comptent toujours comme non enregistrés.",
+        "it": "dopo aver annullato ogni modifica fino allo stato salvato – anche quando il tour introduttivo ritira la sua demo – il progetto risultava non salvato e alla chiusura veniva chiesto se salvare. Ora è di nuovo invariato; checkpoint, varianti e un annullamento oltre lo stato salvato contano ancora come non salvati.",
+        "es": "después de deshacer cada cambio hasta el estado guardado – también cuando el tour de introducción retira su demo – el proyecto contaba como no guardado y al cerrar se preguntaba si guardar. Ahora vuelve a estar sin cambios; los puntos de control, las variantes y un deshacer más allá del estado guardado siguen contando como no guardados.",
+        "nl": "na het ongedaan maken van elke wijziging tot de opgeslagen stand – ook als de rondleiding haar demo terugneemt – telde het project als niet opgeslagen en vroeg het sluiten om op te slaan. Nu is het weer ongewijzigd; checkpoints, varianten en ongedaan maken voorbij de opgeslagen stand tellen nog steeds als niet opgeslagen.",
+        "pl": "po cofnięciu każdej zmiany aż do zapisanego stanu – także gdy wprowadzenie wycofuje swoje demo – projekt liczył się jako niezapisany, a zamykanie pytało o zapis. Teraz znów jest niezmieniony; punkty kontrolne, warianty i cofnięcie poza zapisany stan nadal liczą się jako niezapisane."
+      },
+      "dev": "Session::history_mark hashes the current step, root, active variant, checkpoints and variant ids/names – no longer node count, next id or variant heads, which only mark the redo tail."
+    },
+    {
+      "id": "chord-insert-keeps-melody",
+      "type": "fixed",
+      "title": {
+        "en": "Putting a chord in no longer pulls the melody apart",
+        "de": "Ein eingefügter Akkord reißt die Melodie nicht mehr auseinander",
+        "fr": "Insérer un accord ne disloque plus la mélodie",
+        "it": "Inserire un accordo non spezza più la melodia",
+        "es": "Insertar un acorde ya no separa la melodía",
+        "nl": "Een akkoord invoegen trekt de melodie niet meer uit elkaar",
+        "pl": "Wstawienie akordu nie rozrywa już melodii"
+      },
+      "text": {
+        "en": "a chord put in from the harmony window made room in every track, so everything after it – the melody too – moved later and lost its place against the bars. Now only the chord track makes room; the melody and all other tracks stay where they are.",
+        "de": "Ein Akkord, der aus dem Harmonie-Fenster eingefügt wurde, machte in allen Spuren Platz – alles danach, auch die Melodie, rückte nach hinten und verlor seinen Platz im Takt. Jetzt macht nur die Akkordspur Platz; die Melodie und alle anderen Spuren bleiben, wo sie sind.",
+        "fr": "un accord inséré depuis la fenêtre Harmonie faisait de la place dans toutes les pistes : tout ce qui suivait – la mélodie aussi – reculait et perdait sa place dans la mesure. Désormais seule la piste d’accords fait de la place ; la mélodie et toutes les autres pistes restent où elles sont.",
+        "it": "un accordo inserito dalla finestra Armonia faceva spazio in tutte le tracce: tutto ciò che seguiva – anche la melodia – slittava in avanti e perdeva il suo posto nella battuta. Ora fa spazio solo la traccia degli accordi; la melodia e tutte le altre tracce restano dove sono.",
+        "es": "un acorde insertado desde la ventana Armonía hacía sitio en todas las pistas: todo lo que venía después – también la melodía – se desplazaba y perdía su lugar en el compás. Ahora solo la pista de acordes hace sitio; la melodía y todas las demás pistas se quedan donde están.",
+        "nl": "een akkoord dat vanuit het venster Harmonie werd ingevoegd, maakte in alle sporen ruimte: alles erna – ook de melodie – schoof op en verloor zijn plek in de maat. Nu maakt alleen het akkoordspoor ruimte; de melodie en alle andere sporen blijven waar ze zijn.",
+        "pl": "akord wstawiony z okna Harmonia robił miejsce na wszystkich ścieżkach – wszystko po nim, także melodia, przesuwało się i traciło swoje miejsce w takcie. Teraz miejsce robi tylko ścieżka akordów; melodia i wszystkie inne ścieżki zostają tam, gdzie są."
+      },
+      "dev": "harmony::write_mode with insert makes room only in the target track (its clips from the position move back, a clip spanning or ending there grows) instead of in every track."
+    }
+  ]
+}

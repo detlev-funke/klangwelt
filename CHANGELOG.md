@@ -9,6 +9,31 @@ This file is generated from the JSON files in [changelog/](changelog/README.md),
 which also says how to add an entry. The app shows the same entries in its own
 language under the gear menu → What's new.
 
+## [2026.12.8+1246] - 2026-12-08 12:46
+
+### Added
+
+- **Copy and paste in the timeline – also several times at once:** Ctrl+C copies the selected notes, a marked time range or a clip – a techno bar, a few chords from the chord track. Ctrl+V puts the copy right after it, and again after that with every further press, so a bar becomes a beat in a few keystrokes; with a spot clicked in a track it lands there. Ctrl+Shift+V asks how many times and puts them one after the other in a single undo step. Drums snap to whole bars, chords keep together as chords. Also in the right-click menu of notes, clips and the ruler.
+  - Technical: ui/src/clipboard.ts (keyboard, menus, repeat dialog) over the pure ui/src/pasteplan.ts (copySpan/copyUnit/planPaste: a paste stamps into the clip there or one ending there, else a new clip; chord ids renumbered); tests/unit/pasteplan.test.mjs.
+- **Incremental beats: each bar is the one before plus its differences:** with “Incremental” switched on (in the Rhythm window, or in the right-click menu of drum notes), a hit you add or delete in one bar of a drum clip also goes into the following bars that were the same there – up to the first bar with a variation of its own. So a beat over many bars changes in one click, and you only add or take away what differs from the bars before; the grid marks those differences. A setting of this device, not of the project.
+  - Technical: ui/src/incremental.ts (localStorage switch) and editmath.carryToFollowingBars for timeline/note edits; the grid passes rhythm_toggle `following`, which the core carries over the following bars (rhythm.rs).
+- **Play range: start and stop in the ruler:** so playback no longer has to start at the very beginning: right-click in the ruler at the top of the timeline and choose “Start here” or “Stop here”. Two flags mark the range and can be dragged; playback starts at the first, stops at the second and goes back to the start – with Loop on it repeats the range. Stop (Home) also goes back to the start of the range, and “Clear play range” lets the whole piece play again.
+  - Technical: Ruler context menu (#rulerMenu: rangeWithStart/rangeWithStop in editmath.ts) sets the existing loop range via set_loop_range; flags drawn left of the range edges and hit-tested by the edge drag.
+
+### Changed
+
+- **Harmony window: chords for a melody in their own sound, a strip to drag:** at the top, “Generate harmony” writes chords that carry the melody into the chord track, in a sound you pick – pad, strings, choir, ocean, mist, organ or plucked – as one undo step. Below it, the progression is the chord clip itself, shown as a strip in which every chord is as wide as it is long: drag a chord to move it in the order, drag its right edge to make it longer or shorter (Shift: sixteenths), Delete removes it and the ones after it close up; buttons set the length from one beat to two bars. Everything shows up in the timeline at once – there is no separate progression any more. Circle of fifths, paths and cadences are folded away at the bottom.
+  - Technical: harmony_place gains `sound` (HARMONY_SOUNDS in harmony.rs: kind + Charakter + Raum preset, SetTrack in the same batch); the window binds to the chord clip (selected, else at the playhead) and edits it via ui/src/chordstrip.ts (moveChord/resizeChord/removeChord, tests/unit/chordstrip.test.mjs); the insert/overwrite switch is gone (always insert).
+- **Rhythm window: a pattern or a step goes into the track right away:** the draft and the “Write to track” button are gone, so the grid works the same in the window and in the timeline. Without a selected drum clip, the first pattern or step starts a clip at once – after the last clip of the drum track chosen on the right, or in a new drum track with the genre’s sound – and selects it; from then on every click edits that clip, one undo step each.
+  - Technical: rhythm.ts writeNew() replaces the draft (rhythm_write without clip id, then selection); the badge reads “New”, .rh-write is gone, .rh-target only shows without a bound clip.
+
+### Fixed
+
+- **No save prompt after taking everything back:** after undoing every change back to the saved state – also when the intro tour takes its demo back – the project counted as unsaved, and closing asked whether to save. Now it is unchanged again; checkpoints, variants and an undo past the saved state still count as unsaved.
+  - Technical: Session::history_mark hashes the current step, root, active variant, checkpoints and variant ids/names – no longer node count, next id or variant heads, which only mark the redo tail.
+- **Putting a chord in no longer pulls the melody apart:** a chord put in from the harmony window made room in every track, so everything after it – the melody too – moved later and lost its place against the bars. Now only the chord track makes room; the melody and all other tracks stay where they are.
+  - Technical: harmony::write_mode with insert makes room only in the target track (its clips from the position move back, a clip spanning or ending there grows) instead of in every track.
+
 ## [2026.11.28+2257] - 2026-11-28 22:57
 
 ### Added
@@ -195,6 +220,7 @@ language under the gear menu → What's new.
 - **English sources:** source code comments, agent texts and test titles are in English.
 - **README:** screenshots of the overview, piano roll, bass sound fields and circle of fifths.
 
+[2026.12.8+1246]: https://github.com/detlev-funke/klangwelt/releases/tag/v2026.12.8%2B1246
 [2026.11.28+2257]: https://github.com/detlev-funke/klangwelt/releases/tag/v2026.11.28%2B2257
 [2026.11.22+1316]: https://github.com/detlev-funke/klangwelt/releases/tag/v2026.11.22%2B1316
 [2026.11.21+2051]: https://github.com/detlev-funke/klangwelt/releases/tag/v2026.11.21%2B2051

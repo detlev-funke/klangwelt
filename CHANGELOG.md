@@ -9,6 +9,18 @@ This file is generated from the JSON files in [changelog/](changelog/README.md),
 which also says how to add an entry. The app shows the same entries in its own
 language under the gear menu → What's new.
 
+## [2026.12.10+1646] - 2026-12-10 16:46
+
+### Added
+
+- **Drag a clip's length:** every clip in the timeline – note clips and recordings – gets longer or shorter by dragging its right edge, on the beat or with Shift freely; the tip shows the new length. If notes would lie after the new end, Klangwelt asks first and names how many get lost – undo brings them back. A recording only gets shorter: it is cut there.
+  - Technical: timeline.ts drag kind clipLen (band/compact zones, audio tracks), core command set_clip_length (convert.rs): notes via edit::notes_within + SetClipNotes, audio via cut_audio into a new asset (RemoveClip + AddClip with the same id).
+
+### Changed
+
+- **Harmony Studio: hear chords first, edit the melody, play both together:** resting the mouse on a suggestion or a field of the circle of fifths plays the chord before you pick it. Melody + harmony plays just the melody, the chords and their instruments with one click. The melody's notes can be moved, raised or lowered, made longer or shorter, added by double-click and removed with Delete. A speaker next to every line silences it in the studio only – the project stays as it is. Chords snap to a grid you choose (bars down to sixteenths or triplets, or free), and the picked chord's length can be typed in beats, e.g. 1.5 or 2/3.
+  - Technical: studio.ts: hover preview via harmony_preview, listen mask (core set_listen, state.rs ListenMask applied to the engine's project copy only), melody note editing via setClipNotes batches, grid select (localStorage klangwelt.studio.raster), typed length (studiomath parseBeats); chordstrip.ts unitEnd keeps lengths on 1/960 beat exact.
+
 ## [2026.12.8+1627] - 2026-12-08 16:27
 
 ### Added
@@ -242,6 +254,7 @@ language under the gear menu → What's new.
 - **English sources:** source code comments, agent texts and test titles are in English.
 - **README:** screenshots of the overview, piano roll, bass sound fields and circle of fifths.
 
+[2026.12.10+1646]: https://github.com/detlev-funke/klangwelt/releases/tag/v2026.12.10%2B1646
 [2026.12.8+1627]: https://github.com/detlev-funke/klangwelt/releases/tag/v2026.12.8%2B1627
 [2026.12.8+1246]: https://github.com/detlev-funke/klangwelt/releases/tag/v2026.12.8%2B1246
 [2026.11.28+2257]: https://github.com/detlev-funke/klangwelt/releases/tag/v2026.11.28%2B2257

@@ -1,0 +1,52 @@
+{
+  "version": "2026.12.10+1646",
+  "date": "2026-12-10T16:46+01:00",
+  "entries": [
+    {
+      "id": "clip-length-drag",
+      "type": "added",
+      "title": {
+        "en": "Drag a clip's length",
+        "de": "Cliplänge ziehen",
+        "fr": "Faire glisser la durée d’un clip",
+        "it": "Trascinare la lunghezza di una clip",
+        "es": "Arrastrar la duración de un clip",
+        "nl": "Cliplengte slepen",
+        "pl": "Przeciąganie długości klipu"
+      },
+      "text": {
+        "en": "every clip in the timeline – note clips and recordings – gets longer or shorter by dragging its right edge, on the beat or with Shift freely; the tip shows the new length. If notes would lie after the new end, Klangwelt asks first and names how many get lost – undo brings them back. A recording only gets shorter: it is cut there.",
+        "de": "Jeder Clip in der Zeitleiste – Notenclips und Aufnahmen – wird länger oder kürzer, wenn du seinen rechten Rand ziehst, auf dem Schlag oder mit Umschalt frei; der Hinweis zeigt die neue Länge. Lägen Noten hinter dem neuen Ende, fragt Klangwelt vorher und sagt, wie viele verloren gehen – Rückgängig holt sie zurück. Eine Aufnahme wird nur kürzer: Sie wird dort abgeschnitten.",
+        "fr": "chaque clip de la timeline – clips de notes et enregistrements – s’allonge ou se raccourcit en faisant glisser son bord droit, sur le temps ou librement avec Maj ; l’info-bulle montre la nouvelle durée. Si des notes se trouvaient après la nouvelle fin, Klangwelt demande d’abord et dit combien seront perdues – Annuler les ramène. Un enregistrement ne peut que raccourcir : il est coupé à cet endroit.",
+        "it": "ogni clip nella timeline – clip di note e registrazioni – si allunga o si accorcia trascinando il suo bordo destro, sul movimento o liberamente con Maiusc; il suggerimento mostra la nuova durata. Se delle note finissero dopo la nuova fine, Klangwelt chiede prima e dice quante andranno perse – Annulla le riporta indietro. Una registrazione può solo accorciarsi: viene tagliata lì.",
+        "es": "cada clip de la línea de tiempo – clips de notas y grabaciones – se alarga o se acorta arrastrando su borde derecho, en el tiempo o libremente con Mayús; la indicación muestra la nueva duración. Si quedaran notas tras el nuevo final, Klangwelt pregunta antes y dice cuántas se pierden; Deshacer las recupera. Una grabación solo puede acortarse: se corta allí.",
+        "nl": "elke clip in de tijdlijn – notenclips en opnames – wordt langer of korter als je de rechterrand sleept, op de tel of met Shift vrij; de tip toont de nieuwe lengte. Zouden er noten na het nieuwe einde liggen, dan vraagt Klangwelt het eerst en zegt hoeveel er verloren gaan – ongedaan maken brengt ze terug. Een opname kan alleen korter worden: die wordt daar afgeknipt.",
+        "pl": "każdy klip na osi czasu – klipy z nutami i nagrania – wydłuża się lub skraca po przeciągnięciu prawej krawędzi, na miarę albo z Shift swobodnie; podpowiedź pokazuje nową długość. Jeśli za nowym końcem zostałyby nuty, Klangwelt najpierw pyta i mówi, ile przepadnie – Cofnij je przywróci. Nagranie można tylko skrócić: zostaje tam przycięte."
+      },
+      "dev": "timeline.ts drag kind clipLen (band/compact zones, audio tracks), core command set_clip_length (convert.rs): notes via edit::notes_within + SetClipNotes, audio via cut_audio into a new asset (RemoveClip + AddClip with the same id)."
+    },
+    {
+      "id": "harmony-studio-editing",
+      "type": "changed",
+      "title": {
+        "en": "Harmony Studio: hear chords first, edit the melody, play both together",
+        "de": "Harmonie-Studio: Akkorde vorhören, Melodie bearbeiten, beides zusammen spielen",
+        "fr": "Studio d’harmonie : écouter les accords, modifier la mélodie, jouer les deux",
+        "it": "Studio d’armonia: ascoltare gli accordi, modificare la melodia, suonare insieme",
+        "es": "Estudio de armonía: oír acordes antes, editar la melodía, tocar ambas juntas",
+        "nl": "Harmoniestudio: akkoorden voorbeluisteren, melodie bewerken, samen spelen",
+        "pl": "Studio harmonii: odsłuch akordów, edycja melodii, wspólne odtwarzanie"
+      },
+      "text": {
+        "en": "resting the mouse on a suggestion or a field of the circle of fifths plays the chord before you pick it. Melody + harmony plays just the melody, the chords and their instruments with one click. The melody's notes can be moved, raised or lowered, made longer or shorter, added by double-click and removed with Delete. A speaker next to every line silences it in the studio only – the project stays as it is. Chords snap to a grid you choose (bars down to sixteenths or triplets, or free), and the picked chord's length can be typed in beats, e.g. 1.5 or 2/3.",
+        "de": "Bleibt die Maus kurz auf einem Vorschlag oder einem Feld des Quintenzirkels, erklingt der Akkord, bevor du ihn wählst. „Melodie + Harmonie“ spielt mit einem Klick nur die Melodie, die Akkorde und ihre Instrumente. Die Noten der Melodie lassen sich verschieben, höher oder tiefer setzen, länger oder kürzer machen, per Doppelklick hinzufügen und mit Entf entfernen. Ein Lautsprecher neben jeder Zeile schaltet sie nur im Studio stumm – das Projekt bleibt, wie es ist. Akkorde rasten auf einem wählbaren Raster ein (Takte bis Sechzehntel oder Triolen, oder frei), und die Länge des gewählten Akkords lässt sich in Schlägen eintippen, z. B. 1,5 oder 2/3.",
+        "fr": "laisser la souris un instant sur une proposition ou une case du cycle des quintes joue l’accord avant que tu le choisisses. Mélodie + harmonie ne joue d’un clic que la mélodie, les accords et leurs instruments. Les notes de la mélodie se déplacent, montent ou descendent, s’allongent ou se raccourcissent, s’ajoutent par double-clic et se suppriment avec Suppr. Un haut-parleur à côté de chaque ligne la rend muette dans le studio seulement – le projet reste tel quel. Les accords se calent sur une grille au choix (des mesures aux doubles croches ou aux triolets, ou libre), et la durée de l’accord choisi se tape en temps, p. ex. 1,5 ou 2/3.",
+        "it": "lasciando il mouse un attimo su una proposta o una casella del circolo delle quinte, l’accordo suona prima che tu lo scelga. Melodia + armonia suona con un clic solo la melodia, gli accordi e i loro strumenti. Le note della melodia si spostano, si alzano o si abbassano, si allungano o si accorciano, si aggiungono con un doppio clic e si tolgono con Canc. Un altoparlante accanto a ogni riga la rende muta solo nello studio – il progetto resta com’è. Gli accordi si agganciano a una griglia a scelta (dalle battute ai sedicesimi o alle terzine, o libera), e la durata dell’accordo scelto si digita in movimenti, ad es. 1,5 o 2/3.",
+        "es": "al dejar el ratón un momento sobre una propuesta o una casilla del círculo de quintas, el acorde suena antes de que lo elijas. Melodía + armonía toca con un clic solo la melodía, los acordes y sus instrumentos. Las notas de la melodía se mueven, suben o bajan, se alargan o se acortan, se añaden con doble clic y se quitan con Supr. Un altavoz junto a cada línea la silencia solo en el estudio; el proyecto queda como está. Los acordes se ajustan a una cuadrícula a elegir (de compases a semicorcheas o tresillos, o libre), y la duración del acorde elegido se escribe en tiempos, p. ej. 1,5 o 2/3.",
+        "nl": "houd je de muis even op een voorstel of een vak van de kwintencirkel, dan klinkt het akkoord voordat je het kiest. Melodie + harmonie speelt met één klik alleen de melodie, de akkoorden en hun instrumenten. De noten van de melodie kun je verplaatsen, hoger of lager zetten, langer of korter maken, met een dubbelklik toevoegen en met Delete verwijderen. Een luidspreker naast elke regel maakt die alleen in de studio stil – het project blijft zoals het is. Akkoorden klikken vast op een raster naar keuze (maten tot zestienden of triolen, of vrij), en de lengte van het gekozen akkoord typ je in tellen, bijv. 1,5 of 2/3.",
+        "pl": "gdy mysz zatrzyma się chwilę na propozycji lub polu koła kwintowego, akord zabrzmi, zanim go wybierzesz. Melodia + harmonia jednym kliknięciem odtwarza tylko melodię, akordy i ich instrumenty. Nuty melodii można przesuwać, podwyższać lub obniżać, wydłużać lub skracać, dodawać dwuklikiem i usuwać klawiszem Delete. Głośnik obok każdego wiersza wycisza go tylko w studiu – projekt pozostaje bez zmian. Akordy przyciągają się do wybranej siatki (od taktów do szesnastek lub triol, albo swobodnie), a długość wybranego akordu można wpisać w miarach, np. 1,5 albo 2/3."
+      },
+      "dev": "studio.ts: hover preview via harmony_preview, listen mask (core set_listen, state.rs ListenMask applied to the engine's project copy only), melody note editing via setClipNotes batches, grid select (localStorage klangwelt.studio.raster), typed length (studiomath parseBeats); chordstrip.ts unitEnd keeps lengths on 1/960 beat exact."
+    }
+  ]
+}

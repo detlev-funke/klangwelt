@@ -1,0 +1,22 @@
+{
+  "type": "added",
+  "title": {
+    "en": "Drag a clip's length",
+    "de": "Cliplänge ziehen",
+    "fr": "Faire glisser la durée d’un clip",
+    "it": "Trascinare la lunghezza di una clip",
+    "es": "Arrastrar la duración de un clip",
+    "nl": "Cliplengte slepen",
+    "pl": "Przeciąganie długości klipu"
+  },
+  "text": {
+    "en": "every clip in the timeline – note clips and recordings – gets longer or shorter by dragging its right edge, on the beat or with Shift freely; the tip shows the new length. If notes would lie after the new end, Klangwelt asks first and names how many get lost – undo brings them back. A recording only gets shorter: it is cut there.",
+    "de": "Jeder Clip in der Zeitleiste – Notenclips und Aufnahmen – wird länger oder kürzer, wenn du seinen rechten Rand ziehst, auf dem Schlag oder mit Umschalt frei; der Hinweis zeigt die neue Länge. Lägen Noten hinter dem neuen Ende, fragt Klangwelt vorher und sagt, wie viele verloren gehen – Rückgängig holt sie zurück. Eine Aufnahme wird nur kürzer: Sie wird dort abgeschnitten.",
+    "fr": "chaque clip de la timeline – clips de notes et enregistrements – s’allonge ou se raccourcit en faisant glisser son bord droit, sur le temps ou librement avec Maj ; l’info-bulle montre la nouvelle durée. Si des notes se trouvaient après la nouvelle fin, Klangwelt demande d’abord et dit combien seront perdues – Annuler les ramène. Un enregistrement ne peut que raccourcir : il est coupé à cet endroit.",
+    "it": "ogni clip nella timeline – clip di note e registrazioni – si allunga o si accorcia trascinando il suo bordo destro, sul movimento o liberamente con Maiusc; il suggerimento mostra la nuova durata. Se delle note finissero dopo la nuova fine, Klangwelt chiede prima e dice quante andranno perse – Annulla le riporta indietro. Una registrazione può solo accorciarsi: viene tagliata lì.",
+    "es": "cada clip de la línea de tiempo – clips de notas y grabaciones – se alarga o se acorta arrastrando su borde derecho, en el tiempo o libremente con Mayús; la indicación muestra la nueva duración. Si quedaran notas tras el nuevo final, Klangwelt pregunta antes y dice cuántas se pierden; Deshacer las recupera. Una grabación solo puede acortarse: se corta allí.",
+    "nl": "elke clip in de tijdlijn – notenclips en opnames – wordt langer of korter als je de rechterrand sleept, op de tel of met Shift vrij; de tip toont de nieuwe lengte. Zouden er noten na het nieuwe einde liggen, dan vraagt Klangwelt het eerst en zegt hoeveel er verloren gaan – ongedaan maken brengt ze terug. Een opname kan alleen korter worden: die wordt daar afgeknipt.",
+    "pl": "każdy klip na osi czasu – klipy z nutami i nagrania – wydłuża się lub skraca po przeciągnięciu prawej krawędzi, na miarę albo z Shift swobodnie; podpowiedź pokazuje nową długość. Jeśli za nowym końcem zostałyby nuty, Klangwelt najpierw pyta i mówi, ile przepadnie – Cofnij je przywróci. Nagranie można tylko skrócić: zostaje tam przycięte."
+  },
+  "dev": "timeline.ts drag kind clipLen (band/compact zones, audio tracks), core command set_clip_length (convert.rs): notes via edit::notes_within + SetClipNotes, audio via cut_audio into a new asset (RemoveClip + AddClip with the same id)."
+}

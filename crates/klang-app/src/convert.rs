@@ -473,22 +473,55 @@ impl AppState {
     pub fn delete_range(&self, start: f64, end: f64) -> CmdResult<Snapshot> {
         let (start, end) = (start.min(end), start.max(end));
         let project = lock(&self.session)?.project.clone();
-        let mut cut = |clip: &Clip, keep: &AudioKeep| -> Result<ClipSource, String> {
-            let ClipSource::Audio { source_bpm, warp, .. } = &clip.source else {
-                return Err(tr!("No audio clip"));
-            };
-            let mut pool = lock(&self.pool)?;
-            let asset = pool.get(&keep.asset_id).ok_or_else(|| tr!("Audio file not found"))?;
-            let sr = asset.sample_rate;
-            let samples = splice(&asset.samples, sr, &keep.parts);
-            let name = asset.name.clone();
-            let secs = samples.len() as f64 / sr.max(1) as f64;
-            let asset_id = pool.insert(name, samples, sr);
-            Ok(ClipSource::Audio { asset_id, source_bpm: *source_bpm, warp: *warp, duration_secs: secs })
-        };
+        let mut cut = |clip: &Clip, keep: &AudioKeep| self.cut_audio(clip, keep);
         let cmd = edit::delete_range(&project, start, end, &mut cut).map_err(|e| e.to_string())?;
         self.execute(cmd, false)?;
         self.set_loop(None, Some(None))
+    }
+
+    /// The parts `keep` of an audio clip's recording as a new recording in the pool (the old
+    /// one stays, for undo).
+    fn cut_audio(&self, clip: &Clip, keep: &AudioKeep) -> Result<ClipSource, String> {
+        let ClipSource::Audio { source_bpm, warp, .. } = &clip.source else {
+            return Err(tr!("No audio clip"));
+        };
+        let mut pool = lock(&self.pool)?;
+        let asset = pool.get(&keep.asset_id).ok_or_else(|| tr!("Audio file not found"))?;
+        let sr = asset.sample_rate;
+        let samples = splice(&asset.samples, sr, &keep.parts);
+        let name = asset.name.clone();
+        let secs = samples.len() as f64 / sr.max(1) as f64;
+        let asset_id = pool.insert(name, samples, sr);
+        Ok(ClipSource::Audio { asset_id, source_bpm: *source_bpm, warp: *warp, duration_secs: secs })
+    }
+
+    /// How long a clip is (beats), one undo step. A note clip loses the notes that begin at or
+    /// after the new end, a note across it ends there; an audio clip only gets shorter – the
+    /// sound after the end is cut away.
+    pub fn set_clip_length(&self, track_id: Id, clip_id: Id, length_beats: f64) -> CmdResult<Snapshot> {
+        if !length_beats.is_finite() || length_beats <= 0.0 {
+            return Err(tr!("Clip length must be > 0"));
+        }
+        let (clip, bpm) = {
+            let s = lock(&self.session)?;
+            let clip = s.project.clip(track_id, clip_id).cloned();
+            (clip.ok_or_else(|| tr!("Clip {clip} not found on track {track}", clip = clip_id, track = track_id))?, s.project.tempo_bpm)
+        };
+        let commands = match &clip.source {
+            ClipSource::Notes { notes, .. } => {
+                vec![Command::SetClipNotes { track_id, clip_id, notes: edit::notes_within(notes, length_beats), length_beats: Some(length_beats) }]
+            }
+            ClipSource::Audio { asset_id, duration_secs, .. } => {
+                let secs = length_beats / edit::audio_beats_per_sec(&clip.source, bpm);
+                if secs > duration_secs - 1e-4 {
+                    return Err(tr!("An audio clip can only get shorter – there is no sound after its end"));
+                }
+                let source = self.cut_audio(&clip, &AudioKeep { asset_id: asset_id.clone(), parts: vec![(0.0, secs)] })?;
+                // the same clip (same ID) with the shorter recording
+                vec![Command::RemoveClip { track_id, clip_id }, Command::AddClip { track_id, clip: Clip { source, ..clip.clone() } }]
+            }
+        };
+        self.execute(Command::Batch { label: tr!("Clip “{name}” resized", name = clip.name), commands }, false)
     }
 
     /// Aligns the notes of a clip to the grid (`indices`: None = all).
@@ -759,6 +792,46 @@ mod tests {
         };
         assert!(st.smooth_notes(dt, dc, None, Strength::Medium, None).is_err());
         assert!(st.smooth_notes(tid, cid, Some(vec![9]), Strength::Medium, None).is_err(), "a note that isn't there");
+    }
+
+    #[test]
+    fn a_clip_gets_longer_or_shorter_and_an_audio_clip_is_cut() {
+        let st = AppState::without_audio();
+        let notes = vec![Note::new(60, 0.0, 1.0, 80), Note::new(62, 2.5, 1.0, 80), Note::new(64, 3.5, 0.5, 80)];
+        let mut melody = Track::new(Id::NEW, "Melody", TrackKind::Instrument);
+        melody.clips.push(Clip { id: Id::NEW, name: "m".into(), start_beats: 4.0, source: ClipSource::Notes { length_beats: 4.0, notes: notes.clone() } });
+        st.execute(Command::AddTrack { track: melody, index: None }, false).unwrap();
+        let sr = 1000;
+        let asset = lock(&st.pool).unwrap().insert("take".into(), vec![0.5f32; 2 * sr as usize], sr);
+        let mut voice = Track::new(Id::NEW, "Voice", TrackKind::Audio);
+        // 2 s at the project tempo (120): 4 beats
+        voice.clips.push(Clip { id: Id::NEW, name: "v".into(), start_beats: 0.0, source: ClipSource::Audio { asset_id: asset.clone(), source_bpm: 120.0, warp: false, duration_secs: 2.0 } });
+        st.execute(Command::AddTrack { track: voice, index: None }, false).unwrap();
+        let ids = |i: usize| {
+            let s = lock(&st.session).unwrap();
+            (s.project.tracks[i].id, s.project.tracks[i].clips[0].id)
+        };
+        let ((mt, mc), (vt, vc)) = (ids(0), ids(1));
+        // longer: the notes stay
+        st.set_clip_length(mt, mc, 6.0).unwrap();
+        assert!(matches!(&st.clip(mt, mc).unwrap().source, ClipSource::Notes { length_beats, notes: n } if *length_beats == 6.0 && *n == notes));
+        // shorter: the last note goes, the one across the end ends there – one undo step
+        st.set_clip_length(mt, mc, 3.0).unwrap();
+        let ClipSource::Notes { length_beats, notes: n } = &st.clip(mt, mc).unwrap().source else { unreachable!() };
+        assert_eq!(*length_beats, 3.0);
+        assert_eq!(n.iter().map(|n| (n.pitch, n.start_beats, n.length_beats)).collect::<Vec<_>>(), vec![(60, 0.0, 1.0), (62, 2.5, 0.5)]);
+        st.undo().unwrap();
+        assert!(matches!(&st.clip(mt, mc).unwrap().source, ClipSource::Notes { length_beats, notes: n } if *length_beats == 6.0 && *n == notes), "undo brings them back");
+        // the recording: 3 beats = 1.5 s, the same clip with a shorter recording
+        st.set_clip_length(vt, vc, 3.0).unwrap();
+        let ClipSource::Audio { asset_id, duration_secs, .. } = &st.clip(vt, vc).unwrap().source else { unreachable!() };
+        assert_ne!(*asset_id, asset);
+        assert!((duration_secs - 1.5).abs() < 1e-9, "{duration_secs}");
+        assert_eq!(lock(&st.pool).unwrap().get(asset_id).unwrap().samples.len(), 1500);
+        assert!(st.set_clip_length(vt, vc, 5.0).is_err(), "no sound after its end");
+        assert!(st.set_clip_length(mt, mc, 0.0).is_err());
+        st.undo().unwrap();
+        assert!(matches!(&st.clip(vt, vc).unwrap().source, ClipSource::Audio { asset_id, .. } if *asset_id == asset));
     }
 
     #[test]

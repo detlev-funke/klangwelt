@@ -18,7 +18,7 @@ import {
 } from "../actions.js";
 import { smoothLabel, smoothTitle } from "../smoothing.js";
 import { type MenuEntry, openContextMenu } from "../ctxmenu.js";
-import { dropdown, fitCanvas, formatBarBeat, h, icon } from "../dom.js";
+import { dropdown, fitCanvas, formatBarBeat, h, icon, modal } from "../dom.js";
 import { type DropTarget, audioDrag } from "../filedrop.js";
 import { fillBeatMenu } from "./rhythm.js";
 import { canPaste, copySelection, paste, pasteRepeated, setPasteTarget } from "../clipboard.js";
@@ -153,6 +153,20 @@ type Drag =
       moved: boolean;
     }
   | { kind: "clip"; trackId: number; clipId: number; startX: number; origBeats: number; beats: number; moved: boolean; curX: number; curY: number }
+  | {
+      /** Right edge of a clip: its length (beats). An audio clip only gets shorter (`max`). */
+      kind: "clipLen";
+      trackId: number;
+      clipId: number;
+      startX: number;
+      start: number;
+      orig: number;
+      len: number;
+      max: number | null;
+      moved: boolean;
+      curX: number;
+      curY: number;
+    }
   | {
       kind: "notes";
       mode: "move" | "resize";
@@ -536,6 +550,49 @@ class KwTimeline extends HTMLElement {
     return row?.track ?? null;
   }
 
+  /** Clip whose right edge is at x – in the band of a note track, a compact row or an audio
+   *  track (where clips are moved): dragging it changes the clip's length. */
+  #clipEdgeAt(hit: Hit, x: number): Clip | null {
+    if (!(hit.zone === "band" || hit.zone === "compact" || hit.track.kind === "audio")) return null;
+    const p = snapshot.peek()?.project;
+    if (!p) return null;
+    const reach = this.#fat ? 12 : 5;
+    for (let k = hit.track.clips.length - 1; k >= 0; k--) {
+      const c = hit.track.clips[k]!;
+      const x0 = this.#beatToX(c.startBeats);
+      const x1 = this.#beatToX(c.startBeats + clipLengthBeats(c, p.tempoBpm));
+      // a narrow clip: grabbing it moves it
+      if (x1 - x0 >= (this.#fat ? 28 : 16) && Math.abs(x - x1) <= reach) return c;
+    }
+    return null;
+  }
+
+  /** Length of a clip as shown: while its edge is dragged, the new one. */
+  #clipLen(c: Clip, p: Project): number {
+    const d = this.#drag;
+    return d?.kind === "clipLen" && d.clipId === c.id && d.moved ? d.len : clipLengthBeats(c, p.tempoBpm);
+  }
+
+  /** A clip's new length; if notes would go with it, after asking. */
+  async #commitClipLength(trackId: number, clipId: number, len: number): Promise<void> {
+    const clip = snapshot.peek()?.project.tracks.find((tr) => tr.id === trackId)?.clips.find((c) => c.id === clipId);
+    if (!clip) return;
+    if (clip.source.type === "notes") {
+      const lost = clip.source.notes.filter((n) => n.startBeats >= len - 1e-9).length;
+      if (lost > 0) {
+        const choice = await modal(t("Shorten the clip?"), [
+          h("p", {}, plural(lost, "One note lies after the new end – it gets lost.", "{n} notes lie after the new end – they get lost.")),
+          h("p", { class: "muted" }, t("Undo brings them back.")),
+        ], [
+          { label: t("Shorten"), value: "ok", kind: "danger" },
+          { label: t("Cancel"), value: "cancel", kind: "ghost" },
+        ]);
+        if (choice !== "ok") return;
+      }
+    }
+    await act(backend.setClipLength(trackId, clipId, len));
+  }
+
   // ---------- Interaction ----------
   #down(e: PointerEvent): void {
     if (e.button === 2) return; // right-click: context action
@@ -568,6 +625,17 @@ class KwTimeline extends HTMLElement {
     }
     if (hit.zone === "expr") {
       this.#beginExprGesture(e, hit);
+      return;
+    }
+    const edgeClip = this.#clipEdgeAt(hit, e.offsetX);
+    if (edgeClip) {
+      selection.value = { trackId: hit.track.id, clipId: edgeClip.id };
+      const p = snapshot.peek()!.project;
+      const len = clipLengthBeats(edgeClip, p.tempoBpm);
+      this.#drag = {
+        kind: "clipLen", trackId: hit.track.id, clipId: edgeClip.id, startX: e.offsetX, start: edgeClip.startBeats,
+        orig: len, len, max: edgeClip.source.type === "audio" ? len : null, moved: false, curX: e.offsetX, curY: e.offsetY,
+      };
       return;
     }
     selection.value = { trackId: hit.track.id, clipId: hit.clip?.id ?? null };
@@ -1051,7 +1119,7 @@ class KwTimeline extends HTMLElement {
       this.#invalidate();
       return;
     }
-    if (d.kind === "notes" || d.kind === "clip") {
+    if (d.kind === "notes" || d.kind === "clip" || d.kind === "clipLen") {
       d.curX = e.offsetX;
       d.curY = e.offsetY;
     }
@@ -1081,6 +1149,18 @@ class KwTimeline extends HTMLElement {
       const grid = e.shiftKey ? 0 : this.#ppb() > 70 ? 0.25 : 1;
       d.beats = snapTo(raw, grid);
       this.#canvas.style.cursor = "grabbing";
+      this.#invalidate();
+      return;
+    }
+    if (d.kind === "clipLen") {
+      if (Math.abs(dx) > 2) d.moved = true;
+      if (!d.moved) return;
+      // the end on the grid (Shift: free), at least one step long
+      const grid = e.shiftKey ? 0 : this.#ppb() > 70 ? 0.25 : 1;
+      const end = snapTo(d.start + d.orig + dx / this.#ppb(), grid);
+      d.len = Math.max(grid || 1 / 16, end - d.start);
+      if (d.max != null) d.len = Math.min(d.len, d.max);
+      this.#canvas.style.cursor = "ew-resize";
       this.#invalidate();
       return;
     }
@@ -1164,6 +1244,9 @@ class KwTimeline extends HTMLElement {
     }
     if (d?.kind === "clip" && d.moved && Math.abs(d.beats - d.origBeats) > 1e-9) {
       void run({ type: "setClip", trackId: d.trackId, clipId: d.clipId, patch: { startBeats: d.beats } });
+    }
+    if (d?.kind === "clipLen" && d.moved && Math.abs(d.len - d.orig) > 1e-9) {
+      void this.#commitClipLength(d.trackId, d.clipId, d.len);
     }
     if (d?.kind === "notes" && d.mode === "move" && d.moved && d.out) {
       this.#deleteDraggedOut(d.trackId, d.clipId, d.orig, d.active);
@@ -1537,6 +1620,7 @@ class KwTimeline extends HTMLElement {
     const hit = this.#hit(e.offsetX, e.offsetY);
     if (!hit) return "default";
     if (hit.zone === "expr") return "crosshair";
+    if (this.#clipEdgeAt(hit, e.offsetX)) return "ew-resize";
     if (hit.zone === "lanes" && hit.track.kind === "instrument") {
       if (hit.note >= 0) return e.altKey ? "ns-resize" : hit.edge ? "ew-resize" : "move";
       // empty lane: Alt = place note, otherwise selection box
@@ -1802,6 +1886,13 @@ class KwTimeline extends HTMLElement {
       const pitch = mv.pitch ? ` · ${t("{delta} st", { delta: `${mv.pitch > 0 ? "+" : "−"}${Math.abs(mv.pitch)}` })}` : "";
       const label = `${t("Bar {bar}", { bar: formatBarBeat(mv.at, bpb) })}   ${fmtShift(mv.shift, bpb)}${pitch}`;
       this.#tip(ctx, mv.x, mv.y, label);
+      this.dataset.dragInfo = label;
+    } else if (dm?.kind === "clipLen" && dm.moved) {
+      const clip = p.tracks.find((tr) => tr.id === dm.trackId)?.clips.find((c) => c.id === dm.clipId);
+      const lost = clip?.source.type === "notes" ? clip.source.notes.filter((n) => n.startBeats >= dm.len - 1e-9).length : 0;
+      const len = t("Length {len}", { len: fmtShift(dm.len, bpb).replace(/^[+−]/, "") });
+      const label = lost ? `${len} · ${plural(lost, "one note gets lost", "{n} notes get lost")}` : dm.max != null && dm.len >= dm.max - 1e-9 ? `${len} · ${t("a recording only gets shorter")}` : len;
+      this.#tip(ctx, Math.max(0, Math.min(w, dm.curX)), Math.max(RULER_H, Math.min(hh - HBAR_H - 6, dm.curY)), label, lost ? "rgba(255, 93, 108, 0.85)" : undefined);
       this.dataset.dragInfo = label;
     } else if (dm?.kind === "notes" && dm.out) {
       const label = plural(dm.active.length, "Release: delete the note", "Release: delete {n} notes");
@@ -2230,7 +2321,7 @@ class KwTimeline extends HTMLElement {
     // x0: clip start (reference of the notes); wx0/wx1: frame of the clip – while
     // a note lies outside, it already grows along (whole bars)
     const x0 = this.#beatToX(start);
-    const len = clipLengthBeats(c, p.tempoBpm);
+    const len = this.#clipLen(c, p);
     const dr = this.#drag;
     const span = (dr?.kind === "notes" || dr?.kind === "noteExpr") && dr.clipId === c.id && c.source.type === "notes"
       ? clipSpan(dr.draft, len, p.beatsPerBar, start)
@@ -2578,9 +2669,11 @@ class KwTimeline extends HTMLElement {
 
   #drawClip(ctx: CanvasRenderingContext2D, p: Project, track: Track, c: Clip, rowY: number, w: number, selected: boolean): void {
     const start = this.#clipStart(c);
-    const len = clipLengthBeats(c, p.tempoBpm);
+    const len = this.#clipLen(c, p);
     const x0 = this.#beatToX(start);
     const x1 = x0 + len * this.#ppb();
+    // the whole recording (the waveform keeps its scale while the edge is dragged)
+    const xf = x0 + clipLengthBeats(c, p.tempoBpm) * this.#ppb();
     if (x1 < 0 || x0 > w) return;
     const rh = rowHeight(track);
     const y0 = rowY + 5;
@@ -2622,8 +2715,8 @@ class KwTimeline extends HTMLElement {
         const from = Math.max(0, Math.floor(x0));
         const to = Math.min(w, Math.ceil(x1));
         for (let px = from; px < to; px++) {
-          const a = Math.floor(((px - x0) / (x1 - x0)) * buckets);
-          const b = Math.max(a + 1, Math.floor(((px + 1 - x0) / (x1 - x0)) * buckets));
+          const a = Math.floor(((px - x0) / (xf - x0)) * buckets);
+          const b = Math.max(a + 1, Math.floor(((px + 1 - x0) / (xf - x0)) * buckets));
           let lo = 0;
           let hi = 0;
           for (let k = a; k < b && k < buckets; k++) {

@@ -47,7 +47,7 @@ const ruler: HelpTopic = {
 const lanes: HelpTopic = {
   title: t("Timeline"),
   text: [
-    t("The clips of all tracks over time. Dragging clips moves them (they snap to beats), the right edge changes the length."),
+    t("The clips of all tracks over time. Dragging clips moves them (they snap to beats), the right edge changes the length – if notes would lie after the new end, you are asked first; a recording only gets shorter, it is cut there."),
     t("In an instrument track's **piano roll** you edit the notes directly: Alt+click adds a note, dragging moves the selection, the right edge changes the length. Right-click on selected notes: **quantize** (1/4, 1/8, 1/16 or the view grid – starts only, or start and length), transpose, delete."),
     t("A **double-click** on an empty lane of the piano roll also adds a note there – on the grid, as long as the note you set last. Next to a clip the clip grows by whole bars; a track without a note clip gets one."),
     t("With the **keyboard entry** switch in the track header you type notes: the letter keys play the visible octave like a piano and add the note at the violet mark."),
@@ -306,15 +306,26 @@ const ENTRIES: Entry[] = [
   { sel: "kw-panel[tab=harmonie] .hc-accompany", topic: { title: t("Generate harmony"), text: [t("Chords that carry the melody: one per chord length (\"Duration\" at the top), in the chosen style, closing with a cadence – into the chord track, in the chosen sound, one undo step. Then the progression below edits them.")] } },
   // ------------------------------------------------ Harmony Studio (studio.ts)
   {
+    sel: "kw-studio .st-melody",
+    topic: {
+      title: t("Melody"),
+      text: [
+        t("The melody right here: a click on a note plays and picks it, dragging moves it – up or down to another pitch – and its right edge makes it longer or shorter. A double-click on an empty spot adds a note, as long as the one you set last; past the clip's end the clip grows by whole bars."),
+        t("Delete removes the picked note, ↑ / ↓ move it by a semitone, with Shift by an octave. Each change is one undo step and shows in the timeline too."),
+      ],
+      keys: [[t("Click on a note"), t("hear it and pick it")], [t("Double-click"), t("Add note")], [t("Del"), t("Remove the picked note")], ["↑ / ↓", t("move selected notes by a semitone (Shift: octave)")], [t("Shift while dragging"), t("off grid")]],
+    },
+  },
+  {
     sel: "kw-studio .st-chords",
     topic: {
       title: t("Harmony line"),
       text: [
-        t("Hover over the line: chords that fit the melody there and follow the chord before are suggested – the green bar shows how well a chord carries the melody. A click on an empty spot opens the whole circle of fifths."),
-        t("The **first click** picks the chord, the **second click** further right sets where it ends – on the beat, with Shift on the sixteenth. Chords can be as long as you like."),
+        t("Hover over the line: chords that fit the melody there and follow the chord before are suggested – the green bar shows how well a chord carries the melody. A click on an empty spot opens the whole circle of fifths. Rest the mouse on a suggestion or a field of the circle and the chord plays – you hear it before you pick it."),
+        t("The **first click** picks the chord, the **second click** further right sets where it ends – on the **Grid** chosen at the top (bars down to sixteenths or triplets), with Shift free. Chords can be as long as you like: the field next to the grid takes the picked chord's length in beats, e.g. 1.5 or 2/3."),
         t("Drag a chord to move it, its right edge to make it longer or shorter – whatever lay there gives way, nothing else moves. A double-click picks another chord for its place, Delete removes it, a click plays it."),
       ],
-      keys: [[t("Click, click"), t("Chord, then where it ends")], [t("Shift"), t("On the sixteenth")], [t("Double-click"), t("Another chord here")], [t("Del"), t("Remove the chord")]],
+      keys: [[t("Click, click"), t("Chord, then where it ends")], [t("Shift"), t("off grid")], [t("Double-click"), t("Another chord here")], [t("Del"), t("Remove the chord")]],
     },
   },
   {
@@ -326,7 +337,7 @@ const ENTRIES: Entry[] = [
         t("Their notes follow the chords: change a chord – here, in the timeline or in the Harmony window – and every instrument plays the new one, in the same undo step. Each instrument is a track of its own, so the mixer and the Sound window work for it too."),
         t("A click on an instrument's name opens its settings: sound, volume, part, octave and a **coloratura** for its voices – a grace note, mordent, turn, trill or a run into the next chord."),
       ],
-      keys: [[t("Click on the name"), t("Sound, part, octave, coloratura")], ["M", t("Mute")]],
+      keys: [[t("Click on the name"), t("Sound, part, octave, coloratura, mute")]],
     },
   },
   {
@@ -337,6 +348,7 @@ const ENTRIES: Entry[] = [
         t("A view of the whole window for melody and harmony only: on top the melody, right below it the chords as blocks as long as they sound, below them the instruments that play the chords. **Other tracks** shows the rest when you need it; **All tracks** goes back."),
         t("Melody notes are green where the chord under them carries them and orange where they rub against it – a tension that wants to resolve."),
         t("**Generate harmony** writes chords for the whole melody, in the style, chord length and sound chosen at the top – one undo step."),
+        t("**Melody + harmony** plays only the melody, the chords and their instruments, from the cursor – click again to stop. The **speaker** next to a name silences that line in the studio only, so you hear the others alone; the project, its mute and the export stay as they are."),
       ],
       keys: [[t("Space"), t("Play / stop")], [t("Esc"), t("Cancel")]],
     },

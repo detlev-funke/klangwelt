@@ -215,6 +215,8 @@ export function createMock(): Backend {
     audioImport: noAudio,
     audioToNotes: noAudio,
     deleteRange: noAudio,
+    setClipLength: noAudio,
+    setListen: async () => null,
     quantizeNotes: noAudio,
     smoothNotes: noAudio,
     analyzeVoices: noAudio,

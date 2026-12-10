@@ -1749,15 +1749,31 @@ body.studio-open #dock { visibility: hidden; }
 .st-mark { position: absolute; top: 0; height: 100%; padding: 5px 4px; border-left: 1px solid var(--line-2); color: var(--muted); font: 11px var(--mono); }
 .st-range { position: absolute; bottom: 0; height: 5px; background: color-mix(in srgb, var(--accent-2) 55%, transparent); border-radius: 3px; }
 .st-lane { position: relative; border-bottom: 1px solid var(--line); background-image: linear-gradient(90deg, transparent 0, transparent calc(100% - 1px), var(--line) 100%); }
-.st-melody { height: 132px; background: #10141b; cursor: text; }
+.st-melody { height: 160px; background: #10141b; }
 .st-chords { height: 58px; background: #121722; cursor: copy; }
 .st-other { height: 30px; background: #0f1218; }
 .st-label { position: sticky; left: 0; z-index: 3; display: flex; flex-direction: column; justify-content: center; gap: 1px; width: 168px; height: 100%; padding: 0 12px; background: var(--panel); border-right: 1px solid var(--line); overflow: hidden; }
 .st-label b { font-size: 12.5px; }
 .st-label span { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.st-note { position: absolute; border-radius: 2px; background: #9fb3d9; opacity: 0.9; }
+.st-note { position: absolute; border-radius: 2px; background: #9fb3d9; opacity: 0.9; cursor: grab; }
 .st-note.fits { background: #5ee08f; }
 .st-note.tension { background: #ffb454; }
+.st-note.edge { cursor: ew-resize; }
+.st-note.sel { outline: 2px solid var(--text); outline-offset: 1px; z-index: 1; }
+.st-note.dragging { opacity: 1; box-shadow: 0 2px 10px #0009; z-index: 2; cursor: grabbing; }
+.st-melody.silent .st-note, .st-chords.silent .st-chord, .st-layer.silent .st-lnote, .st-other.silent .st-oclip { opacity: 0.35; }
+.st-label:has(.st-hear) { padding-right: 40px; }
+.st-hear { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 26px; height: 22px; padding: 0; border: 1px solid var(--line-2); border-radius: 5px; background: transparent; color: var(--muted); cursor: pointer; }
+.st-hear svg { width: 16px; height: 16px; }
+.st-hear:hover { color: var(--text); border-color: var(--muted); }
+.st-hear.off { color: var(--faint); background: color-mix(in srgb, #ff5d6c 16%, transparent); }
+.st-hear.off::after { content: ""; position: absolute; left: 4px; right: 4px; top: 50%; height: 1.6px; background: #ff8a95; transform: rotate(-38deg); }
+.st-play svg { width: 13px; height: 13px; }
+.st-play.on { border-color: var(--accent); color: var(--accent); }
+.st-chord-len[hidden] { display: none; }
+.st-chord-len-name { color: var(--text); font-size: 12.5px; }
+.st-len-in { width: 64px; padding: 3px 7px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--panel-2); color: var(--text); font: 12px var(--mono); }
+.st-len-in:focus { outline: none; border-color: var(--accent); }
 .st-chord { position: absolute; top: 6px; bottom: 6px; display: flex; flex-direction: column; justify-content: center; padding: 0 8px; border-radius: 7px; background: #2b3b5e; border: 1px solid #3d5486; overflow: hidden; cursor: grab; white-space: nowrap; }
 .st-chord.edge, .st-chord.edge * { cursor: ew-resize; }
 .st-chord.sel { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -1798,10 +1814,7 @@ body.studio-open #dock { visibility: hidden; }
 .st-edit-label:hover b { color: var(--accent); }
 .st-layer { height: 46px; background: #0f141c; }
 .st-layer.muted .st-lnote { opacity: 0.3; }
-.st-layer .st-label { padding-right: 34px; }
 .st-lnote { position: absolute; height: 3px; border-radius: 2px; background: color-mix(in srgb, var(--c, #8ab) 85%, white); }
-.st-mute { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); width: 22px; height: 20px; padding: 0; border: 1px solid var(--line-2); border-radius: 5px; background: transparent; color: var(--muted); font: 600 10.5px var(--mono); cursor: pointer; }
-.st-mute.on { background: color-mix(in srgb, var(--accent-2) 35%, transparent); color: var(--text); }
 .st-layer-add { display: flex; height: 40px; background: #0d1117; }
 .st-add-chips { position: sticky; left: 168px; display: flex; align-items: center; gap: 6px; padding: 0 10px; white-space: nowrap; }
 .st-layer-ed { width: 430px; }

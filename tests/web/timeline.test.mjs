@@ -201,6 +201,49 @@ test("dragging out and back in moves the notes as usual; above the lanes or onto
   assert.deepEqual(await notes(), ["64@1"]);
 });
 
+// ---------------------------------------------------------------- clip length
+
+const clipOf = () => app.eval((id) => {
+  const c = T.st.snapshot.peek().project.tracks.find((t) => t.id === id).clips[0];
+  return { len: c.source.lengthBeats, notes: c.source.notes.map((n) => `${n.pitch}@${n.startBeats}+${n.lengthBeats}`) };
+}, trackId);
+const THREE = [...TWO, { pitch: 67, startBeats: 2.5, lengthBeats: 1, velocity: 100 }];
+
+test("a clip's right edge: longer at once; shorter after a question when notes would go – undo brings them back", async () => {
+  await setup({ notes: THREE });
+  let g = await geo();
+  // the band on top of the row, at the clip's end (beat 4 + 4)
+  const band = g.rowY + (await app.eval(async () => (await import("./pianoroll.js")).NOTES_TOP)) / 2;
+  await mouse("mouseMoved", X(g, 8) - 1, band);
+  await sleep(80);
+  assert.equal(await app.eval(() => document.querySelector("kw-timeline canvas").style.cursor), "ew-resize", "the edge shows it can be dragged");
+
+  // longer: two beats, no question
+  assert.match(await dragOut([X(g, 8) - 1, band], [X(g, 10), band]), /^Länge /);
+  assert.deepEqual(await clipOf(), { len: 6, notes: ["60@0+1", "64@1+1", "67@2.5+1"] });
+  assert.equal(await app.eval(() => T.$(".modal")), null);
+
+  // shorter, to beat 2 of the clip: the tip warns, releasing asks
+  g = await geo();
+  assert.match(await dragOut([X(g, 10) - 1, band], [X(g, 6), band]), /eine Note geht verloren/);
+  await app.waitFor(() => T.$(".modal-title")?.textContent === "Clip kürzen?", { what: "question" });
+  assert.match(await app.eval(() => T.$(".modal").textContent), /Eine Note liegt hinter dem neuen Ende/);
+  // cancel: nothing happens
+  await app.clickOn(".modal-actions .btn", { text: "Abbrechen" });
+  await sleep(200);
+  assert.equal((await clipOf()).len, 6);
+  // again, and shorten: the note after the end is gone, the one up to it stays
+  await dragOut([X(g, 10) - 1, band], [X(g, 6), band]);
+  await app.waitFor(() => T.$(".modal-title")?.textContent === "Clip kürzen?", { what: "question again" });
+  await app.clickOn(".modal-actions .btn", { text: "Kürzen" });
+  await app.waitFor(() => T.st.snapshot.peek().project.tracks.at(-1).clips[0].source.lengthBeats === 2, { what: "shorter clip" });
+  assert.deepEqual(await clipOf(), { len: 2, notes: ["60@0+1", "64@1+1"] });
+  assert.equal(await undoLabel(), "Länge von Clip „Noten“ geändert");
+  await app.eval(() => T.backend.undo().then((s) => (T.st.snapshot.value = s)));
+  await sleep(200);
+  assert.deepEqual(await clipOf(), { len: 6, notes: ["60@0+1", "64@1+1", "67@2.5+1"] });
+});
+
 test("no errors in the page", () => {
   assert.deepEqual(app.errors, []);
 });

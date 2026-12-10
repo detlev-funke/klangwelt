@@ -9,7 +9,7 @@ use klang_dsp::{stretch, util};
 use klang_engine::{Arrangement, Engine, LiveNote, LiveNotes, NoteClip, PlacedClip, StepRender};
 use klang_i18n::tr;
 use klang_music::diskindex::AnyIndex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -312,6 +312,40 @@ pub struct AppState {
     test_load: AtomicU32,
     /// Agent indicator: next check (Unix ms) and the state reported last.
     agent_watch: Mutex<(u64, Option<AgentKey>)>,
+    /// What the Harmony Studio lets sound (see [`ListenMask`]).
+    listen: Mutex<ListenMask>,
+}
+
+/// What the Harmony Studio lets sound while it is open – never saved, no undo step, the
+/// project stays as it is: tracks switched off there, and while it plays melody and
+/// harmony only, the tracks to hear (every other one is silent, solo doesn't count).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ListenMask {
+    pub silent: Vec<Id>,
+    pub only: Option<Vec<Id>>,
+}
+
+impl ListenMask {
+    /// The project as it sounds through the mask.
+    fn apply(&self, p: &mut Project) {
+        if self.silent.is_empty() && self.only.is_none() {
+            return;
+        }
+        for t in &mut p.tracks {
+            if self.silent.contains(&t.id) || self.only.as_ref().is_some_and(|o| !o.contains(&t.id)) {
+                t.mute = true;
+            }
+        }
+        if self.only.is_some() {
+            for t in &mut p.tracks {
+                t.solo = false;
+            }
+            for g in &mut p.groups {
+                g.solo = false;
+            }
+        }
+    }
 }
 
 /// History fingerprint of a new, empty project (nothing to save yet).
@@ -492,6 +526,7 @@ impl AppState {
             prerender: Mutex::new(Prerender::default()),
             test_load: AtomicU32::new(0),
             agent_watch: Mutex::new((0, None)),
+            listen: Mutex::new(ListenMask::default()),
         };
         if let Some(e) = &state.engine {
             e.set_metronome(false);
@@ -1015,6 +1050,18 @@ impl AppState {
         Ok(ExportSource { project, range, pool })
     }
 
+    /// The Harmony Studio's mask (see [`ListenMask`]); the engine plays through it from now on.
+    pub fn set_listen(&self, mask: ListenMask) -> CmdResult<()> {
+        {
+            let mut m = lock(&self.listen)?;
+            if *m == mask {
+                return Ok(());
+            }
+            *m = mask;
+        }
+        self.sync_engine()
+    }
+
     pub fn tempo(&self) -> f64 {
         lock(&self.session).map(|s| s.project.tempo_bpm).unwrap_or(120.0)
     }
@@ -1022,7 +1069,8 @@ impl AppState {
     /// Renders the project into an arrangement and hands it to the engine.
     pub fn sync_engine(&self) -> CmdResult<()> {
         let Some(engine) = &self.engine else { return Ok(()) };
-        let project = lock(&self.session)?.project.clone();
+        let mut project = lock(&self.session)?.project.clone();
+        lock(&self.listen)?.apply(&mut project);
         let arrangement = {
             let mut pool = lock(&self.pool)?;
             build_arrangement(&project, &mut pool, engine.info().sample_rate)
@@ -1818,6 +1866,25 @@ mod room_tests {
         let n = &a.notes[0];
         let c = &a.clips[0];
         ((n.gain_l, n.gain_r, n.send, n.itd), (c.gain_l, c.gain_r, c.send, c.itd))
+    }
+
+    #[test]
+    fn the_studio_mask_silences_tracks_without_touching_the_project() {
+        let (mut s, mut pool, violin, voice) = session();
+        let heard = |p: &Project, mask: &ListenMask, pool: &mut AssetPool| {
+            let mut p = p.clone();
+            mask.apply(&mut p);
+            let a = arrange(&p, pool, SR).0;
+            (a.notes.len(), a.clips.len())
+        };
+        assert_eq!(heard(&s.project, &ListenMask::default(), &mut pool), (1, 1), "no mask: both");
+        assert_eq!(heard(&s.project, &ListenMask { silent: vec![voice], only: None }, &mut pool), (1, 0), "switched off: the recording is silent");
+        // solo on the violin: "only" plays the recording all the same
+        s.execute(Command::SetTrack { track_id: violin, patch: TrackPatch { solo: Some(true), ..Default::default() } }, false).unwrap();
+        assert_eq!(heard(&s.project, &ListenMask::default(), &mut pool), (1, 0));
+        assert_eq!(heard(&s.project, &ListenMask { silent: vec![], only: Some(vec![voice]) }, &mut pool), (0, 1));
+        assert_eq!(heard(&s.project, &ListenMask { silent: vec![voice], only: Some(vec![voice, violin]) }, &mut pool), (1, 0));
+        assert!(s.project.tracks.iter().all(|t| !t.mute), "the project itself stays as it is");
     }
 
     #[test]

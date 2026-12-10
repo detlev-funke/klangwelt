@@ -5,12 +5,20 @@
 //
 // Putting a chord in: hovering over the harmony line suggests chords for that spot – what fits
 // the melody there and follows the chord before – and a click there opens the whole circle of
-// fifths. The first click picks the chord, the second click (further right) sets how long it
-// lasts, on the beat or with Shift on the sixteenth. A chord block can be dragged somewhere
-// else, its right edge makes it longer or shorter, a double-click picks another chord for its
-// place, Delete takes it out. Whatever lay there gives way; nothing else moves, so every chord
-// stays under the part of the melody it belongs to (studiomath.ts). Every change is one undo
-// step and shows up in the timeline as well.
+// fifths; resting on a suggestion or a cell lets you hear it. The first click picks the chord,
+// the second click (further right) sets how long it lasts, on the chosen grid (bar, beat …
+// free) or with Shift freely. A chord block can be dragged somewhere else, its right edge
+// makes it longer or shorter, its length can be typed too (any value), a double-click picks
+// another chord for its place, Delete takes it out. Whatever lay there gives way; nothing else
+// moves, so every chord stays under the part of the melody it belongs to (studiomath.ts).
+// Every change is one undo step and shows up in the timeline as well.
+//
+// The melody can be changed right here: notes moved (up and down: another pitch), made longer
+// or shorter, added with a double-click, removed with Delete.
+//
+// Listening: one click plays melody and harmony together – only them, with the instruments
+// switched on here. Each row has a speaker that silences it in the studio only; the project
+// stays as it is (the core plays through a mask, see `setListen`).
 //
 // "Generate harmony" writes chords for the whole melody (style and chord length in the bar) in
 // the chosen sound, as the Harmony window does.
@@ -23,13 +31,14 @@ import { language, plural, t } from "../i18n.js";
 import { effect, signal } from "../signals.js";
 import { chordName } from "../spelling.js";
 import { act, notify, project, run, selection, snapshot, status } from "../store.js";
-import { type LaneChord, type LaneClip, chordAt, chordsBefore, laneChords, placeChord, rankSuggestions, removeChordAt, snapEnd, snapStart, voicesFor, voicesOf } from "../studiomath.js";
+import { FINEST, type LaneChord, type LaneClip, chordAt, chordsBefore, laneChords, parseBeats, placeChord, rankSuggestions, removeChordAt, snapEnd, snapStart, voicesFor, voicesOf } from "../studiomath.js";
 import type { AccompanyStyle, Chord, ChordInfo, ChordLayer, CircleCell, Command, KeySpec, LayerRole, Note, Ornament, Project, Track } from "../types.js";
 
 // ---------------------------------------------------------------- Open or closed
 
 const OPEN_KEY = "klangwelt.studio";
 const OTHERS_KEY = "klangwelt.studio.andere";
+const GRID_KEY = "klangwelt.studio.raster";
 
 function stored(key: string): boolean {
   try {
@@ -42,6 +51,20 @@ function store(key: string, on: boolean): void {
   try {
     if (on) localStorage.setItem(key, "1");
     else localStorage.removeItem(key);
+  } catch {
+    // storage blocked: until the page is closed
+  }
+}
+function storedText(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function storeText(key: string, v: string): void {
+  try {
+    localStorage.setItem(key, v);
   } catch {
     // storage blocked: until the page is closed
   }
@@ -145,6 +168,12 @@ const ORNAMENTS: Array<[Ornament, string, string]> = [
 
 const STEPS: Array<[number, string]> = [[0.25, t("Sixteenths")], [1 / 3, t("Triplets")], [0.5, t("Eighths")], [1, t("Quarters")]];
 
+/** Where chords begin and end when set or dragged ("bar": the bar of the piece). */
+const GRIDS: Array<[string, string]> = [["bar", t("Bars")], ["1", t("Quarters")], ["0.5", t("Eighths")], ["t", t("Triplets")], ["0.25", t("Sixteenths")], ["free", t("Free")]];
+
+/** Melody notes: their start and length on the sixteenth (Shift: free). */
+const NOTE_STEP = 0.25;
+
 /** Instruments to add with one click: sound, part of the chords, octave. */
 const LAYER_PRESETS: Array<{ sound: string; role: LayerRole; octave: number; name: string }> = [
   { sound: "bass", role: "bass", octave: -1, name: t("Bass") },
@@ -179,7 +208,7 @@ function spanText(beats: number, bpb: number): string {
 // ---------------------------------------------------------------- Layout
 
 const LABEL_W = 168;
-const MEL_H = 132;
+const MEL_H = 160;
 const CHORD_H = 58;
 const OTHER_H = 30;
 const LAYER_H = 46;
@@ -216,6 +245,24 @@ class Studio extends HTMLElement {
   #hideTimer = 0;
   #popAt: { start: number; unit: LaneChord | null; pinned: boolean } | null = null;
   #lastDown: { key: string; at: number } | null = null;
+  #hearTimer = 0;
+  #gridKey = storedText(GRID_KEY) ?? "1";
+  /** Tracks silent in the studio (its speakers; the project stays as it is). */
+  #off = new Set<number>();
+  /** Playing melody and harmony only (started with the play button; ends when playback stops). */
+  #focus: { since: number; played: boolean } | null = null;
+  #listenSent = "";
+  #playSig = "";
+  /** The picked melody note – where it is, so it is found again after the core sorted the notes. */
+  #melPick: { clipId: number; at: number; pitch: number } | null = null;
+  /** Rows of the melody lane: lowest and highest pitch shown, height of a semitone. */
+  #melGeo = { lo: 60, hi: 72, rowH: 8 };
+  #noteDrag: {
+    trackId: number; clipId: number; clipStart: number; at: number; pitch: number; len: number;
+    mode: "move" | "len"; x0: number; y0: number; el: HTMLElement;
+    dBeats: number; dPitch: number; newLen: number; moved: boolean;
+  } | null = null;
+  #lastNoteLen = 1;
 
   // elements
   #bar = h("div", { class: "st-bar" });
@@ -240,6 +287,11 @@ class Studio extends HTMLElement {
   #soundSel = h("select", { class: "hc-select st-sound", title: t("Sound of the chord track for generated chords and a new chord track") }) as HTMLSelectElement;
   #othersBox2 = h("input", { type: "checkbox", class: "st-others-box" }) as HTMLInputElement;
   #empty = h("div", { class: "st-empty", hidden: true });
+  #playBtn = h("button", { class: "btn small st-play" }) as HTMLButtonElement;
+  #gridSel = h("select", { class: "hc-select st-grid", title: t("Where chords begin and end when you set or drag them – with Shift: free") }) as HTMLSelectElement;
+  #lenBox = h("label", { class: "st-field st-chord-len", hidden: true });
+  #lenName = h("b", { class: "st-chord-len-name" });
+  #lenIn = h("input", { type: "text", inputmode: "decimal", class: "st-len-in", title: t("How long the picked chord lasts, in beats – any value, e.g. 1.5 or 2/3; Enter sets it") }) as HTMLInputElement;
 
   connectedCallback(): void {
     if (this.childElementCount) return;
@@ -251,7 +303,11 @@ class Studio extends HTMLElement {
       if (open) {
         watchHarmonyLine();
         this.#render();
-      } else this.#closePop();
+      } else {
+        this.#closePop();
+        this.#focus = null;
+        void this.#syncListen();
+      }
     });
     effect(() => {
       snapshot.value;
@@ -260,8 +316,18 @@ class Studio extends HTMLElement {
       if (studioOpen.peek()) this.#render();
     });
     effect(() => {
-      status.value;
-      if (studioOpen.peek()) this.#placePlayhead();
+      const playing = status.value.playing;
+      // melody and harmony only: until playback stops (or never started)
+      const f = this.#focus;
+      if (f && playing) f.played = true;
+      if (f && !playing && (f.played || performance.now() - f.since > 3000)) {
+        this.#focus = null;
+        void this.#syncListen();
+      }
+      if (studioOpen.peek()) {
+        this.#placePlayhead();
+        this.#renderPlay();
+      }
     });
     window.addEventListener("keydown", (e) => this.#onKey(e), true);
   }
@@ -314,9 +380,34 @@ class Studio extends HTMLElement {
     zOut.addEventListener("click", () => zoom(1 / 1.25));
     zIn.addEventListener("click", () => zoom(1.25));
     const field = (label: string, el: HTMLElement) => h("label", { class: "st-field" }, h("span", {}, label), el);
+    // one click: melody and harmony together
+    this.#playBtn.addEventListener("click", () => void this.#playTogether());
+    this.#renderPlay();
+    // the grid for chords, and the exact length of the picked one
+    for (const [v, label] of GRIDS) this.#gridSel.append(h("option", { value: v }, label));
+    if (!GRIDS.some(([v]) => v === this.#gridKey)) this.#gridKey = "1";
+    this.#gridSel.value = this.#gridKey;
+    this.#gridSel.addEventListener("change", () => {
+      this.#gridKey = this.#gridSel.value;
+      storeText(GRID_KEY, this.#gridKey);
+    });
+    this.#lenIn.addEventListener("change", () => this.#applyLength());
+    this.#lenIn.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        this.#lenIn.blur();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        this.#renderLenField(true);
+        this.#lenIn.blur();
+      }
+    });
+    this.#lenBox.append(this.#lenName, this.#lenIn, h("span", {}, t("beats")));
     this.#bar.append(
       back,
       h("div", { class: "st-title" }, icon("fifths"), t("Harmony Studio")),
+      this.#playBtn,
       field(t("Melody"), this.#melSel),
       field(t("Key"), this.#keySel),
       h("div", { class: "st-sep" }),
@@ -324,6 +415,9 @@ class Studio extends HTMLElement {
       field(t("Chord length"), this.#lenSel),
       field(t("Sound"), this.#soundSel),
       gen,
+      h("div", { class: "st-sep" }),
+      field(t("Grid"), this.#gridSel),
+      this.#lenBox,
       h("div", { class: "st-gap" }),
       others,
       zOut,
@@ -344,8 +438,11 @@ class Studio extends HTMLElement {
     });
     this.#pop.addEventListener("pointerenter", () => clearTimeout(this.#hideTimer));
     this.#pop.addEventListener("pointerleave", () => this.#laneLeave());
-    this.#melLane.addEventListener("pointerdown", (e) => {
-      if (e.button === 0) seekBeats(this.#beatAt(e.clientX));
+    this.#melLane.addEventListener("pointerdown", (e) => this.#melDown(e));
+    this.#melLane.addEventListener("dblclick", (e) => this.#melDouble(e));
+    this.#melLane.addEventListener("pointermove", (e) => {
+      const el = (e.target as HTMLElement).closest(".st-note") as HTMLElement | null;
+      if (el && !this.#noteDrag) el.classList.toggle("edge", this.#noteEdge(el, e.clientX));
     });
     window.addEventListener("pointermove", (e) => this.#dragMove(e));
     window.addEventListener("pointerup", (e) => this.#dragEnd(e));
@@ -396,8 +493,17 @@ class Studio extends HTMLElement {
     return Math.max(0, (clientX - r.left - LABEL_W) / this.#ppb);
   }
 
+  /** Step for setting and dragging chords (beats): the chosen grid; with Shift free. */
   #grid(e: { shiftKey: boolean }): number {
-    return e.shiftKey ? 0.25 : 1;
+    if (e.shiftKey || this.#gridKey === "free") return FINEST;
+    if (this.#gridKey === "bar") return this.#bpb();
+    if (this.#gridKey === "t") return 1 / 3;
+    return Number(this.#gridKey) || 1;
+  }
+
+  /** How close (beats) a new chord is pulled to the end of the one before it. */
+  #magnet(): number {
+    return 8 / this.#ppb;
   }
 
   // ------------------------------------------------------------ Rendering
@@ -434,6 +540,8 @@ class Studio extends HTMLElement {
     this.#empty.hidden = !!mel || this.#lane.length > 0;
     this.#empty.textContent = t("No melody yet: record one or write notes into a track – then the studio suggests chords for it. Chords can be set without a melody too.");
     this.#placePlayhead();
+    this.#renderPlay();
+    void this.#syncListen();
   }
 
   #renderRuler(total: number, bpb: number): void {
@@ -448,20 +556,32 @@ class Studio extends HTMLElement {
   }
 
   #renderMelody(mel: Track | undefined): void {
-    const label = h("div", { class: "st-label" }, h("b", {}, t("Melody")), h("span", {}, mel?.name ?? "–"));
+    const label = h(
+      "div",
+      { class: "st-label st-mel-label", title: mel ? t("Click a note: hear and pick it · drag: move it, up or down: another pitch · its right edge: longer or shorter · double-click: a new note · Delete: remove · ↑ ↓: a semitone (Shift: an octave)") : "" },
+      h("b", {}, t("Melody")),
+      h("span", {}, mel?.name ?? "–"),
+    );
+    this.#melLane.classList.toggle("silent", !!mel && this.#off.has(mel.id));
     if (!mel) {
       this.#melLane.replaceChildren(label);
       return;
     }
-    const notes: Array<{ pitch: number; start: number; len: number }> = [];
+    label.append(this.#hearBtn(mel));
+    const notes: Array<{ clipId: number; at: number; pitch: number; start: number; len: number }> = [];
     for (const c of mel.clips) {
       if (c.source.type !== "notes") continue;
-      for (const n of c.source.notes) if (n.startBeats < c.source.lengthBeats) notes.push({ pitch: n.pitch, start: c.startBeats + n.startBeats, len: Math.min(n.lengthBeats, c.source.lengthBeats - n.startBeats) });
+      for (const n of c.source.notes) if (n.startBeats < c.source.lengthBeats) notes.push({ clipId: c.id, at: n.startBeats, pitch: n.pitch, start: c.startBeats + n.startBeats, len: Math.min(n.lengthBeats, c.source.lengthBeats - n.startBeats) });
     }
-    const lo = Math.min(...notes.map((n) => n.pitch), 127) - 1;
-    const hi = Math.max(...notes.map((n) => n.pitch), 0) + 1;
-    const rowH = Math.max(2, Math.min(9, (MEL_H - 10) / Math.max(1, hi - lo)));
-    const top = (pitch: number) => 5 + (hi - pitch) * rowH + (MEL_H - 10 - (hi - lo) * rowH) / 2;
+    // room above and below, so a note can be dragged to another pitch
+    const lo0 = notes.length ? Math.min(...notes.map((n) => n.pitch)) : 60;
+    const hi0 = notes.length ? Math.max(...notes.map((n) => n.pitch)) : 72;
+    const pad = Math.max(3, Math.ceil((14 - (hi0 - lo0)) / 2));
+    const lo = Math.max(0, lo0 - pad);
+    const hi = Math.min(127, hi0 + pad);
+    const rowH = (MEL_H - 10) / (hi - lo + 1);
+    this.#melGeo = { lo, hi, rowH };
+    const top = (pitch: number) => 5 + (hi - pitch) * rowH;
     // the chord sounding under each note: does it carry the note?
     const ct = chordTrackOf(project());
     const pcs = new Map<string, Set<number>>();
@@ -474,11 +594,17 @@ class Studio extends HTMLElement {
       }
     }
     const shift = Math.round(mel.pitchSemitones) - Math.round(ct?.pitchSemitones ?? 0);
+    const pick = this.#melPick;
     const els = notes.map((n) => {
       const u = chordAt(this.#lane, n.start + 0.01);
       const set = u ? pcs.get(unitKey(u)) : undefined;
       const cls = !set ? "" : set.has((((n.pitch + shift) % 12) + 12) % 12) ? " fits" : " tension";
-      return h("div", { class: `st-note${cls}`, style: `left:${this.#x(n.start)}px;width:${Math.max(2, n.len * this.#ppb - 1)}px;top:${top(n.pitch)}px;height:${Math.max(2, rowH - 1)}px` });
+      const picked = !!pick && pick.clipId === n.clipId && pick.pitch === n.pitch && Math.abs(pick.at - n.at) < 1e-6;
+      const el = h("div", { class: `st-note${cls}${picked ? " sel" : ""}`, style: `left:${this.#x(n.start)}px;width:${Math.max(2, n.len * this.#ppb - 1)}px;top:${top(n.pitch)}px;height:${Math.max(2, rowH - 1)}px` });
+      el.dataset.clip = String(n.clipId);
+      el.dataset.at = String(n.at);
+      el.dataset.pitch = String(n.pitch);
+      return el;
     });
     this.#melLane.replaceChildren(label, ...els);
   }
@@ -486,7 +612,11 @@ class Studio extends HTMLElement {
   #renderChords(): void {
     const ct = chordTrackOf(project());
     const label = h("div", { class: "st-label" + (ct ? " st-edit-label" : ""), title: ct ? t("Click: sound and volume of the chords") : "" }, h("b", {}, t("Harmony")), h("span", {}, ct ? ct.name : t("hover to get suggestions")));
-    if (ct) label.addEventListener("click", () => this.#openEditor(ct.id));
+    if (ct) {
+      label.addEventListener("click", () => this.#openEditor(ct.id));
+      label.append(this.#hearBtn(ct));
+    }
+    this.#chordLane.classList.toggle("silent", !!ct && this.#off.has(ct.id));
     const bpb = this.#bpb();
     const blocks = this.#lane.map((u) => {
       const info = this.#names.get(unitKey(u));
@@ -507,6 +637,38 @@ class Studio extends HTMLElement {
     });
     this.#chordLane.replaceChildren(label, ...blocks, this.#ghost);
     this.#renderGhost();
+    this.#renderLenField();
+  }
+
+  /** The picked chord's name and length (beats) in the bar; `force`: even while typing. */
+  #renderLenField(force = false): void {
+    const s = this.#selected;
+    const u = s ? this.#lane.find((x) => unitKey(x) === unitKey(s)) : undefined;
+    this.#lenBox.hidden = !u;
+    if (!u) return;
+    const info = this.#names.get(unitKey(u));
+    this.#lenName.textContent = info ? chordName(info.name) : t("Chord");
+    if (force || document.activeElement !== this.#lenIn) this.#lenIn.value = beatsText(u.end - u.start);
+  }
+
+  /** The typed length for the picked chord – any value. */
+  #applyLength(): void {
+    const s = this.#selected;
+    const u = s ? this.#lane.find((x) => unitKey(x) === unitKey(s)) : undefined;
+    if (!u) return;
+    const typed = parseBeats(this.#lenIn.value);
+    if (typed == null) {
+      notify(t("A length in beats, e.g. 2, 1.5 or 2/3"), "error");
+      this.#renderLenField(true);
+      return;
+    }
+    // at least a sixteenth; as fine as a chord keeps it (chordstrip.ts, unitEnd)
+    const len = Math.max(0.25, Math.round(typed * 960) / 960);
+    if (Math.abs(len - (u.end - u.start)) < 1e-6) {
+      this.#renderLenField(true);
+      return;
+    }
+    void this.#move(u, u.start, len, "resize");
   }
 
   #renderOthers(p: Project, ct: Track | undefined, mel: Track | undefined): void {
@@ -529,7 +691,7 @@ class Studio extends HTMLElement {
         }
         return box;
       });
-      return h("div", { class: "st-lane st-other" }, h("div", { class: "st-label" }, h("span", {}, tr.name)), ...clips);
+      return h("div", { class: `st-lane st-other${this.#off.has(tr.id) ? " silent" : ""}` }, h("div", { class: "st-label" }, h("span", {}, tr.name), this.#hearBtn(tr)), ...clips);
     });
     this.#othersBox.replaceChildren(...rows);
   }
@@ -560,17 +722,12 @@ class Studio extends HTMLElement {
   }
 
   #layerRow(tr: Track): HTMLElement {
-    const mute = h("button", { class: `st-mute${tr.mute ? " on" : ""}`, title: t("Mute") }, "M");
-    mute.addEventListener("click", (e) => {
-      e.stopPropagation();
-      void run({ type: "setTrack", trackId: tr.id, patch: { mute: !tr.mute } });
-    });
     const label = h(
       "div",
       { class: "st-label st-edit-label", title: t("Click: sound, part, octave and coloratura") },
       h("b", {}, tr.name),
       h("span", {}, tr.layer ? layerSummary(tr.layer) : ""),
-      mute,
+      this.#hearBtn(tr),
     );
     label.addEventListener("click", () => this.#openEditor(tr.id));
     const notes: HTMLElement[] = [];
@@ -582,7 +739,7 @@ class Studio extends HTMLElement {
         notes.push(h("i", { class: "st-lnote", style: `left:${this.#x(at + n.startBeats)}px;width:${Math.max(2, n.lengthBeats * this.#ppb - 1)}px;top:${4 + (1 - (n.pitch - lo) / span) * (LAYER_H - 12)}px` }));
       }
     }
-    const row = h("div", { class: `st-lane st-layer${tr.mute ? " muted" : ""}`, style: `--c:${tr.color}` }, label, ...notes);
+    const row = h("div", { class: `st-lane st-layer${tr.mute ? " muted" : ""}${this.#off.has(tr.id) ? " silent" : ""}`, style: `--c:${tr.color}` }, label, ...notes);
     row.dataset.track = String(tr.id);
     row.addEventListener("pointerdown", (e) => {
       if (e.button === 0 && !(e.target as HTMLElement).closest(".st-label")) seekBeats(this.#beatAt(e.clientX));
@@ -705,6 +862,73 @@ class Studio extends HTMLElement {
     }
   }
 
+  // ------------------------------------------------------------ Listening
+
+  /** A row's speaker: heard in the studio or silent there – the project stays as it is. */
+  #hearBtn(tr: Track): HTMLElement {
+    const off = this.#off.has(tr.id);
+    const b = h(
+      "button",
+      { class: `st-hear${off ? " off" : ""}`, title: off ? t("Silent in the studio – click: hear it again. The project stays as it is.") : t("Heard in the studio – click: silent here. The project stays as it is.") },
+      icon("speaker"),
+    );
+    b.dataset.track = String(tr.id);
+    // not a seek, not the settings
+    b.addEventListener("pointerdown", (e) => e.stopPropagation());
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (this.#off.has(tr.id)) this.#off.delete(tr.id);
+      else this.#off.add(tr.id);
+      this.#render();
+    });
+    return b;
+  }
+
+  /** Tells the core what sounds: the rows silent here, while playing melody and harmony only them. */
+  async #syncListen(): Promise<void> {
+    const p = project();
+    let silent: number[] = [];
+    let only: number[] | null = null;
+    if (p && studioOpen.peek()) {
+      silent = p.tracks.filter((tr) => this.#off.has(tr.id)).map((tr) => tr.id);
+      if (this.#focus) {
+        const ct = chordTrackOf(p);
+        const mel = this.#melodyTrack(p);
+        only = p.tracks.filter((tr) => tr.id === mel?.id || tr.id === ct?.id || isLayerOf(tr, ct)).map((tr) => tr.id);
+      }
+    }
+    const sig = JSON.stringify([silent, only]);
+    if (sig === this.#listenSent) return;
+    this.#listenSent = sig;
+    try {
+      await backend.setListen(silent, only);
+    } catch {
+      this.#listenSent = "";
+    }
+  }
+
+  /** One click: melody and harmony together from the playhead – only them; again: stop. */
+  async #playTogether(): Promise<void> {
+    if (status.peek().playing) {
+      await togglePlay();
+      return;
+    }
+    this.#focus = { since: performance.now(), played: false };
+    await this.#syncListen();
+    await togglePlay();
+    this.#renderPlay();
+  }
+
+  #renderPlay(): void {
+    const playing = status.peek().playing;
+    const sig = `${playing}|${!!this.#focus}`;
+    if (sig === this.#playSig) return;
+    this.#playSig = sig;
+    this.#playBtn.classList.toggle("on", playing && !!this.#focus);
+    this.#playBtn.title = playing ? t("Stop") : t("Plays melody and harmony together from the playhead – only them, with the instruments switched on here");
+    this.#playBtn.replaceChildren(icon(playing ? "stop" : "play"), playing ? t("Stop") : t("Melody + harmony"));
+  }
+
   // ------------------------------------------------------------ Hover, suggestions, circle
 
   #laneMove(e: PointerEvent): void {
@@ -728,7 +952,7 @@ class Studio extends HTMLElement {
       if (!this.#popAt?.pinned) this.#closePop();
       return;
     }
-    const start = snapStart(this.#lane, beat, this.#grid(e));
+    const start = snapStart(this.#lane, beat, this.#grid(e), this.#magnet());
     if (this.#ghostAt === start) return;
     this.#ghostAt = start;
     this.#renderGhost();
@@ -819,6 +1043,7 @@ class Studio extends HTMLElement {
     const sugg = await this.#suggestions(start, length);
     if (this.#popAt?.start !== start || this.#popAt.unit !== unit) return;
     const pick = (s: { chord: Chord; info: ChordInfo }) => this.#pick(s.chord, s.info, start, unit);
+    const hear = (c: Chord) => this.#hearSoon(c, start, unit);
     const chips = sugg.map((s) => {
       const b = h(
         "button",
@@ -831,13 +1056,15 @@ class Studio extends HTMLElement {
         e.stopPropagation();
         pick(s);
       });
+      b.addEventListener("pointerenter", () => hear(s.chord));
+      b.addEventListener("pointerleave", () => clearTimeout(this.#hearTimer));
       return b;
     });
     const head = h("div", { class: "st-pop-head" }, unit ? t("Another chord here") : t("Chord at bar {bar}", { bar: barBeat(start, this.#bpb()) }));
     const kids: Node[] = [head, h("div", { class: "st-sugs" }, ...chips)];
     if (pinned) {
       kids.push(h("div", { class: "st-pop-sub" }, t("Circle of fifths – every chord")));
-      kids.push(this.#circleSvg(await this.#circleCells(), (c) => pick({ chord: c.chord, info: c })));
+      kids.push(this.#circleSvg(await this.#circleCells(), (c) => pick({ chord: c.chord, info: c }), (c) => hear(c.chord)));
     } else {
       const more = h("button", { class: "btn ghost small st-circle-btn", title: t("Click into the harmony line: the whole circle of fifths") }, icon("fifths"), t("Circle of fifths"));
       more.addEventListener("click", (e) => {
@@ -859,11 +1086,22 @@ class Studio extends HTMLElement {
     const parts = [`${chordName(s.info.name)} · ${s.info.roman} · ${s.info.function}`];
     if (s.fit != null) parts.push(t("Carries the melody here: {pct} %", { pct: Math.round(Math.max(0, s.fit) * 100) }));
     if (s.follow != null) parts.push(t("Follows the chord before well"));
-    parts.push(t("Click: pick it – then click where it should end"));
+    parts.push(t("Rest on it: hear it · click: pick it – then click where it should end"));
     return parts.join("\n");
   }
 
-  #circleSvg(cells: CircleCell[], pick: (c: CircleCell) => void): SVGSVGElement {
+  /** Resting on a suggestion or a cell of the circle: it sounds, voiced as it would be there. */
+  #hearSoon(chord: Chord, start: number, unit: LaneChord | null): void {
+    clearTimeout(this.#hearTimer);
+    this.#hearTimer = window.setTimeout(() => {
+      const ct = chordTrackOf(project());
+      const before = this.#progressionBefore(start).at(-1) ?? null;
+      const len = unit ? unit.end - unit.start : this.#bpb();
+      void backend.harmonyPreview(this.#key(), [chord], Math.min(2, len), ct?.id ?? null, before).catch(() => {});
+    }, 160);
+  }
+
+  #circleSvg(cells: CircleCell[], pick: (c: CircleCell) => void, hear: (c: CircleCell) => void): SVGSVGElement {
     const NS = "http://www.w3.org/2000/svg";
     const el = <K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number>, ...kids: Array<Node | string>) => {
       const e = document.createElementNS(NS, tag);
@@ -893,12 +1131,15 @@ class Studio extends HTMLElement {
         e.stopPropagation();
         pick(c);
       });
+      g.addEventListener("pointerenter", () => hear(c));
+      g.addEventListener("pointerleave", () => clearTimeout(this.#hearTimer));
       svg.append(g);
     }
     return svg;
   }
 
   #closePop(): void {
+    clearTimeout(this.#hearTimer);
     this.#popAt = null;
     this.#pop.hidden = true;
     this.#pop.replaceChildren();
@@ -917,7 +1158,7 @@ class Studio extends HTMLElement {
     this.#mode = { kind: "sizing", chord, info, start, replace: null };
     this.#ghostEnd = start + this.#bpb();
     this.#renderGhost();
-    notify(t("{chord}: now click where it should end (Shift: on the sixteenth, Esc: cancel)", { chord: chordName(info.name) }));
+    notify(t("{chord}: now click where it should end (Shift: free, Esc: cancel)", { chord: chordName(info.name) }));
   }
 
   #cancel(): void {
@@ -950,6 +1191,7 @@ class Studio extends HTMLElement {
       void this.#put(m.chord, m.info, m.start, end - m.start, null);
       return;
     }
+    this.#unpickNote();
     const block = (e.target as HTMLElement).closest(".st-chord") as HTMLElement | null;
     if (block) {
       const unit = this.#unitOf(block);
@@ -971,13 +1213,17 @@ class Studio extends HTMLElement {
     }
     // a click on an empty spot: suggestions and the whole circle
     this.#selected = null;
-    const start = snapStart(this.#lane, beat, this.#grid(e));
+    const start = snapStart(this.#lane, beat, this.#grid(e), this.#magnet());
     clearTimeout(this.#hoverTimer);
     void this.#openPop(start, null, true);
     this.#renderChords();
   }
 
   #dragMove(e: PointerEvent): void {
+    if (this.#noteDrag) {
+      this.#noteMove(e);
+      return;
+    }
     const m = this.#mode;
     if (m.kind !== "drag") return;
     const beat = this.#beatAt(e.clientX);
@@ -996,6 +1242,10 @@ class Studio extends HTMLElement {
   }
 
   #dragEnd(_e: PointerEvent): void {
+    if (this.#noteDrag) {
+      this.#noteEnd();
+      return;
+    }
     const m = this.#mode;
     if (m.kind !== "drag") return;
     this.#mode = { kind: "idle" };
@@ -1008,6 +1258,144 @@ class Studio extends HTMLElement {
       return;
     }
     void this.#move(m.unit, m.start, m.end - m.start, m.what);
+  }
+
+  // ------------------------------------------------------------ The melody's notes
+
+  #unpickNote(): void {
+    if (!this.#melPick) return;
+    this.#melPick = null;
+    for (const x of this.#melLane.querySelectorAll(".st-note.sel")) x.classList.remove("sel");
+  }
+
+  /** Near a note's right edge: dragging there makes it longer or shorter. */
+  #noteEdge(el: HTMLElement, clientX: number): boolean {
+    const r = el.getBoundingClientRect();
+    return r.width > 9 && clientX > r.right - Math.min(6, r.width / 3);
+  }
+
+  #melDown(e: PointerEvent): void {
+    if (e.button !== 0 || (e.target as HTMLElement).closest(".st-label")) return;
+    const mel = this.#melodyTrack(project());
+    const el = (e.target as HTMLElement).closest(".st-note") as HTMLElement | null;
+    if (!mel || !el) {
+      this.#unpickNote();
+      seekBeats(this.#beatAt(e.clientX));
+      return;
+    }
+    e.preventDefault();
+    const clipId = Number(el.dataset.clip);
+    const at = Number(el.dataset.at);
+    const pitch = Number(el.dataset.pitch);
+    const clip = mel.clips.find((c) => c.id === clipId);
+    const note = clip?.source.type === "notes" ? clip.source.notes.find((n) => n.pitch === pitch && Math.abs(n.startBeats - at) < 1e-6) : undefined;
+    if (!clip || !note) return;
+    // a note now, not a chord: Delete and the arrows go to it
+    this.#closePop();
+    if (this.#selected) {
+      this.#selected = null;
+      this.#renderChords();
+    }
+    this.#unpickNote();
+    this.#melPick = { clipId, at, pitch };
+    el.classList.add("sel");
+    void backend.previewNote(mel.id, pitch).catch(() => {});
+    this.#noteDrag = {
+      trackId: mel.id, clipId, clipStart: clip.startBeats, at, pitch, len: note.lengthBeats,
+      mode: this.#noteEdge(el, e.clientX) ? "len" : "move", x0: e.clientX, y0: e.clientY, el,
+      dBeats: 0, dPitch: 0, newLen: note.lengthBeats, moved: false,
+    };
+  }
+
+  #noteMove(e: PointerEvent): void {
+    const d = this.#noteDrag!;
+    if (!d.moved && Math.abs(e.clientX - d.x0) < 3 && Math.abs(e.clientY - d.y0) < 3) return;
+    d.moved = true;
+    d.el.classList.add("dragging");
+    const step = e.shiftKey ? FINEST : NOTE_STEP;
+    const dx = (e.clientX - d.x0) / this.#ppb;
+    if (d.mode === "len") {
+      // the end on the grid of the piece, at least one step long
+      const end = Math.round((d.clipStart + d.at + d.len + dx) / step) * step;
+      d.newLen = Math.max(step, end - d.clipStart - d.at);
+      d.el.style.width = `${Math.max(2, d.newLen * this.#ppb - 1)}px`;
+      return;
+    }
+    const g = this.#melGeo;
+    const start = Math.max(d.clipStart, Math.round((d.clipStart + d.at + dx) / step) * step);
+    d.dBeats = start - d.clipStart - d.at;
+    const pitch = Math.max(g.lo, Math.min(g.hi, d.pitch + Math.round(-(e.clientY - d.y0) / g.rowH)));
+    if (pitch - d.pitch !== d.dPitch) {
+      d.dPitch = pitch - d.pitch;
+      void backend.previewNote(d.trackId, pitch).catch(() => {});
+    }
+    d.el.style.left = `${this.#x(start)}px`;
+    d.el.style.top = `${5 + (g.hi - pitch) * g.rowH}px`;
+  }
+
+  #noteEnd(): void {
+    const d = this.#noteDrag!;
+    this.#noteDrag = null;
+    d.el.classList.remove("dragging");
+    if (!d.moved) return;
+    if (d.mode === "len" && Math.abs(d.newLen - d.len) > 1e-9) {
+      this.#lastNoteLen = d.newLen;
+      void this.#editNote(d.trackId, d.clipId, d.at, d.pitch, (n) => ({ ...n, lengthBeats: d.newLen }), t("Melody: note longer or shorter"));
+    } else if (d.mode === "move" && (Math.abs(d.dBeats) > 1e-9 || d.dPitch)) {
+      void this.#editNote(d.trackId, d.clipId, d.at, d.pitch, (n) => ({ ...n, startBeats: n.startBeats + d.dBeats, pitch: n.pitch + d.dPitch }), t("Melody: note moved"));
+    } else this.#render();
+  }
+
+  /** One melody note changed (null: removed) – one undo step; the clip grows to whole bars when the note reaches past its end. */
+  async #editNote(trackId: number, clipId: number, at: number, pitch: number, change: (n: Note) => Note | null, label: string): Promise<void> {
+    const clip = project()?.tracks.find((x) => x.id === trackId)?.clips.find((c) => c.id === clipId);
+    if (!clip || clip.source.type !== "notes") return;
+    const notes = clip.source.notes;
+    const i = notes.findIndex((n) => n.pitch === pitch && Math.abs(n.startBeats - at) < 1e-6);
+    if (i < 0) return;
+    const next = notes.slice();
+    const c = change(notes[i]!);
+    let grow: number | undefined;
+    if (c) {
+      const n = { ...c, startBeats: Math.max(0, c.startBeats), pitch: Math.max(0, Math.min(127, c.pitch)) };
+      next[i] = n;
+      const bpb = this.#bpb();
+      if (n.startBeats + n.lengthBeats > clip.source.lengthBeats + 1e-9) grow = Math.ceil((n.startBeats + n.lengthBeats) / bpb - 1e-9) * bpb;
+      this.#melPick = { clipId, at: n.startBeats, pitch: n.pitch };
+    } else {
+      next.splice(i, 1);
+      this.#melPick = null;
+    }
+    const ok = await run({ type: "batch", label, commands: [{ type: "setClipNotes", trackId, clipId, notes: next, ...(grow ? { lengthBeats: grow } : {}) }] });
+    if (!ok) this.#render();
+  }
+
+  /** Double-click on an empty spot of the melody: a new note there – into the clip there, otherwise a new one. */
+  #melDouble(e: MouseEvent): void {
+    if ((e.target as HTMLElement).closest(".st-label, .st-note")) return;
+    const mel = this.#melodyTrack(project());
+    if (!mel) return;
+    const g = this.#melGeo;
+    const y = e.clientY - this.#melLane.getBoundingClientRect().top;
+    const pitch = Math.max(0, Math.min(127, g.hi - Math.floor((y - 5) / g.rowH)));
+    const step = e.shiftKey ? FINEST : NOTE_STEP;
+    const beat = Math.floor(this.#beatAt(e.clientX) / step + 1e-9) * step;
+    const len = this.#lastNoteLen;
+    const bpb = this.#bpb();
+    const label = t("Melody: note added");
+    void backend.previewNote(mel.id, pitch).catch(() => {});
+    const clip = mel.clips.find((c) => c.source.type === "notes" && beat >= c.startBeats - 1e-9 && beat < c.startBeats + c.source.lengthBeats - 1e-9);
+    if (clip?.source.type === "notes") {
+      const at = beat - clip.startBeats;
+      const grow = at + len > clip.source.lengthBeats + 1e-9 ? Math.ceil((at + len) / bpb - 1e-9) * bpb : undefined;
+      this.#melPick = { clipId: clip.id, at, pitch };
+      void run({ type: "batch", label, commands: [{ type: "setClipNotes", trackId: mel.id, clipId: clip.id, notes: [...clip.source.notes, { pitch, startBeats: at, lengthBeats: len, velocity: 100 }], ...(grow ? { lengthBeats: grow } : {}) }] });
+      return;
+    }
+    const bar = Math.floor(beat / bpb + 1e-9) * bpb;
+    this.#melPick = null;
+    const lengthBeats = Math.max(1, Math.ceil((beat - bar + len) / bpb - 1e-9)) * bpb;
+    void run({ type: "batch", label, commands: [{ type: "addClip", trackId: mel.id, clip: { id: 0, name: t("Melody"), startBeats: bar, source: { type: "notes", lengthBeats, notes: [{ pitch, startBeats: beat - bar, lengthBeats: len, velocity: 100 }] } } }] });
   }
 
   // ------------------------------------------------------------ Writing
@@ -1103,6 +1491,26 @@ class Studio extends HTMLElement {
         e.preventDefault();
         e.stopImmediatePropagation();
         this.#cancel();
+      } else if (this.#melPick) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        this.#unpickNote();
+      }
+    } else if ((e.key === "Delete" || e.key === "Backspace") && this.#melPick) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const k = this.#melPick;
+      const mel = this.#melodyTrack(project());
+      if (mel) void this.#editNote(mel.id, k.clipId, k.at, k.pitch, () => null, t("Melody: note removed"));
+    } else if ((e.key === "ArrowUp" || e.key === "ArrowDown") && this.#melPick && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const k = this.#melPick;
+      const by = (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 12 : 1);
+      const mel = this.#melodyTrack(project());
+      if (mel && k.pitch + by >= 0 && k.pitch + by <= 127) {
+        void backend.previewNote(mel.id, k.pitch + by).catch(() => {});
+        void this.#editNote(mel.id, k.clipId, k.at, k.pitch, (n) => ({ ...n, pitch: n.pitch + by }), t("Melody: note moved"));
       }
     } else if ((e.key === "Delete" || e.key === "Backspace") && this.#selected) {
       e.preventDefault();
@@ -1126,6 +1534,11 @@ function barBeat(beat: number, bpb: number): string {
   const bar = Math.floor(beat / bpb + 1e-6) + 1;
   const b = Math.round((beat - (bar - 1) * bpb) * 100) / 100;
   return b > 1e-6 ? `${bar}.${(b + 1).toLocaleString(language())}` : String(bar);
+}
+
+/** A length in beats for the field: "2", "1,5", "0,333" (up to three decimals). */
+function beatsText(beats: number): string {
+  return beats.toLocaleString(language(), { maximumFractionDigits: 3, useGrouping: false });
 }
 
 function fillSelect(sel: HTMLSelectElement, opts: Array<[string, string]>, value: string): void {

@@ -56,22 +56,33 @@ export function chordsBefore(lane: readonly LaneChord[], beat: number): LaneChor
   return lane.filter((u) => u.start < beat - EPS);
 }
 
+/** The finest step (beats): a "free" grid is this fine. */
+export const FINEST = 1 / 96;
+
 /**
- * Where a chord put at `beat` begins: on the grid (`grid` beats, the beat or with Shift a
- * sixteenth), or right at the end of the chord before it when that lies less than one grid
- * step back – so a progression grows without gaps.
+ * Where a chord put at `beat` begins: on the grid (`grid` beats – a bar, the beat, a sixteenth
+ * … or free), or right at the end of the chord before it when that lies less than one grid
+ * step (at least `magnet` beats) back – so a progression grows without gaps.
  */
-export function snapStart(lane: readonly LaneChord[], beat: number, grid: number): number {
-  const g = Math.max(0.0625, grid);
+export function snapStart(lane: readonly LaneChord[], beat: number, grid: number, magnet = 0): number {
+  const g = Math.max(FINEST, grid);
   const b = Math.max(0, Math.floor(beat / g + EPS) * g);
   const prev = lane.filter((u) => u.end <= beat + EPS).reduce((m, u) => Math.max(m, u.end), -Infinity);
-  return beat - prev >= -EPS && beat - prev < g - EPS ? prev : b;
+  return beat - prev >= -EPS && beat - prev < Math.max(g, magnet) - EPS ? prev : b;
 }
 
 /** Where a chord that begins at `start` ends when the second click is at `beat`: on the grid, at least one step long. */
 export function snapEnd(start: number, beat: number, grid: number): number {
-  const g = Math.max(0.0625, grid);
+  const g = Math.max(FINEST, grid);
   return Math.max(start + g, Math.ceil(beat / g - EPS) * g);
+}
+
+/** A length typed in beats: "2", "1.5", "1,5" or a fraction "2/3"; null if it isn't one. */
+export function parseBeats(text: string): number | null {
+  const s = text.trim().replace(",", ".");
+  const frac = /^(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/.exec(s);
+  const v = frac ? Number(frac[1]) / Number(frac[2]) : /^\d*\.?\d+$/.test(s) ? Number(s) : NaN;
+  return Number.isFinite(v) && v > 0 ? v : null;
 }
 
 /**

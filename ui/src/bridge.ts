@@ -105,6 +105,12 @@ export interface Backend {
   audioToNotes(trackId: number, clipId: number | null, target: ConvertTarget, smooth?: SmoothStrength, mode?: "mono" | "poly", voices?: string | number): Promise<ConvertResult>;
   /** Delete a time range from all tracks, everything after it moves up (clears the selection). */
   deleteRange(startBeats: number, endBeats: number): Promise<Snapshot>;
+  /** How long a clip is (beats, one undo step): notes from the new end on go, a note across it ends
+   *  there; an audio clip only gets shorter – its sound after the end is cut away. */
+  setClipLength(trackId: number, clipId: number, lengthBeats: number): Promise<Snapshot>;
+  /** What the Harmony Studio lets sound (not saved, no undo step): `silent` tracks are quiet, and with
+   *  `only` every track not in it (solo doesn't count then). */
+  setListen(silent: number[], only: number[] | null): Promise<null>;
   /** Align notes to the grid (`indices` null: all notes of the clip); `grid` in beats. */
   quantizeNotes(trackId: number, clipId: number, indices: number[] | null, grid: number, lengths: boolean): Promise<QuantizeResult>;
   smoothNotes(trackId: number, clipId: number, indices: number[] | null, strength: SmoothStrength): Promise<SmoothResult>;
@@ -328,6 +334,8 @@ function coreBackend(link: CoreLink, platform: "desktop" | "web"): Backend {
     audioImport: (paths, trackId, startBeats) => call("audio_import", { paths, trackId, startBeats }),
     audioToNotes: (trackId, clipId, target, smooth, mode, voices) => call("audio_to_notes", { trackId, clipId, target, smooth, mode, voices }),
     deleteRange: (startBeats, endBeats) => call("delete_range", { startBeats, endBeats }),
+    setClipLength: (trackId, clipId, lengthBeats) => call("set_clip_length", { trackId, clipId, lengthBeats }),
+    setListen: (silent, only) => call("set_listen", { mask: { silent, only } }),
     quantizeNotes: (trackId, clipId, indices, grid, lengths) => call("quantize_notes", { trackId, clipId, indices, grid, lengths }),
     smoothNotes: (trackId, clipId, indices, strength) => call("smooth_notes", { trackId, clipId, indices, strength }),
     createDemo: () => call("create_demo"),

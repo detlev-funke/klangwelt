@@ -63,6 +63,8 @@ pub const COMMANDS: &[&str] = &[
     "audio_import",
     "audio_to_notes",
     "delete_range",
+    "set_clip_length",
+    "set_listen",
     "quantize_notes",
     "smooth_notes",
     "create_demo",
@@ -328,6 +330,17 @@ pub fn call(st: &AppState, cmd: &str, args: &Value) -> CmdResult<String> {
         "delete_range" => {
             let (start_beats, end_beats) = args!(a; start_beats: f64, end_beats: f64);
             json(st.delete_range(start_beats, end_beats)?)
+        }
+        // How long a clip is: notes after the end go, an audio clip only gets shorter
+        "set_clip_length" => {
+            let (track_id, clip_id, length_beats) = args!(a; track_id: u64, clip_id: u64, length_beats: f64);
+            json(st.set_clip_length(Id(track_id), Id(clip_id), length_beats)?)
+        }
+        // What the Harmony Studio lets sound (not saved, no undo step)
+        "set_listen" => {
+            let (mask,) = args!(a; mask: crate::state::ListenMask);
+            st.set_listen(mask)?;
+            json(())
         }
         // Align notes to the grid (without indices: all notes of the clip)
         "quantize_notes" => {

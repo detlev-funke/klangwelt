@@ -143,6 +143,16 @@ pub fn delete_range(
     Ok(Command::Batch { label, commands })
 }
 
+/// The notes of a note clip that is `length` beats long from now on: notes that begin at
+/// or after the end go, a note across the end ends there.
+pub fn notes_within(notes: &[Note], length: f64) -> Vec<Note> {
+    notes
+        .iter()
+        .filter(|n| n.start_beats < length - EPS)
+        .map(|n| Note { length_beats: n.length_beats.min(length - n.start_beats), ..n.clone() })
+        .collect()
+}
+
 /// Aligns notes to the grid ("align to bar"). Calculation is done in
 /// project time (`clip_start` + note start), so that a clip that does not begin
 /// on a bar line also sits cleanly on the bars. The start jumps to the
@@ -240,6 +250,16 @@ mod tests {
         assert_eq!(grid_name(1.0, 4), "1/4");
         assert_eq!(grid_name(0.5, 8), "1/16");
         assert_eq!(grid_name(0.3, 4), "0.3 beats");
+    }
+
+    #[test]
+    fn a_shorter_clip_keeps_only_the_notes_before_its_end() {
+        let notes = vec![Note::new(60, 0.0, 1.0, 90), Note::new(62, 1.5, 2.0, 90), Note::new(64, 3.0, 1.0, 90), Note::new(65, 4.0, 1.0, 90)];
+        let kept = notes_within(&notes, 3.0);
+        let v: Vec<(u8, f64, f64)> = kept.iter().map(|n| (n.pitch, n.start_beats, n.length_beats)).collect();
+        // the note across the end ends there, the ones from the end on are gone
+        assert_eq!(v, vec![(60, 0.0, 1.0), (62, 1.5, 1.5)]);
+        assert_eq!(notes_within(&notes, 8.0), notes, "longer: nothing changes");
     }
 
     fn notes_clip(start: f64, len: f64, notes: &[(u8, f64, f64)]) -> Clip {
